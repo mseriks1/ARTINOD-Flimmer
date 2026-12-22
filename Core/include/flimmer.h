@@ -31,12 +31,13 @@
 // * No allocation in fl_process / fl_set_params / fl_set_transport / fl_note_*. Latency 0. Survives NaN/Inf.
 #pragma once
 #include "tailcraft.h"
+#include "fl_mangle.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define FL_VERSION "0.2.0"
+#define FL_VERSION "0.3.0"
 #define FL_MAX_VOICES 16
 #define FL_ENGINES 2
 #define FL_MACROS 4
@@ -56,6 +57,7 @@ enum fl_exciter {
   FL_EX_WAVE,       // a band-limited wavetable at the note's pitch, with unison
   FL_EX_VOICE,      // the formant-preserving VOICE sampler (built-in vowel or your sample) at the note's pitch
   FL_EX_GRAINS,     // a grain cloud of the VOICE sound
+  FL_EX_LOOP,       // an audio loop (built-in or your sample) in the song's tempo and the note's key, forwards, backwards or in pieces
   FL_EX_COUNT
 };
 
@@ -82,6 +84,17 @@ enum fl_play_mode { FL_PLAY_POLY = 0, FL_PLAY_MONO, FL_PLAY_LEGATO, FL_PLAY_COUN
 // built-in sounds for VOICE / GRAINS (the last entry = the sample you loaded)
 enum fl_grain_source { FL_GS_AAH = 0, FL_GS_OOH, FL_GS_EEH, FL_GS_CHOIR, FL_GS_WHISPER, FL_GS_GLASS, FL_GS_USER, FL_GS_COUNT };
 // reverse echo: how it plays back
+// LOOP: the loops (the last one is your sample)
+#define FL_LOOP_BUILTIN 12
+#define FL_LOOP_USER FL_LOOP_BUILTIN
+#define FL_LOOP_COUNT (FL_LOOP_BUILTIN + 1)
+// how a loop plays
+enum fl_loop_dir { FL_LD_FORWARD = 0, FL_LD_REVERSE, FL_LD_PINGPONG, FL_LD_REV_SLICES, FL_LD_SHUFFLE, FL_LD_SHUFFLE_REV, FL_LD_COUNT };
+// SYNC keeps the song's tempo at any note (grains), TAPE speeds up with the note like a tape
+enum fl_loop_mode { FL_LM_SYNC = 0, FL_LM_TAPE, FL_LM_COUNT };
+// loop LENGTH choices: 0 = as made (Auto), then 1, 2, 4, 8, 16 beats.  SLICE: 1/16, 1/8, 1/4, 1/2
+#define FL_LOOP_LEN_COUNT 6
+#define FL_LOOP_SLICE_COUNT 4
 enum fl_rev_pitch { FL_RP_SAME = 0, FL_RP_OCT_UP, FL_RP_OCT_DOWN, FL_RP_COUNT };
 
 enum fl_src {
@@ -100,6 +113,7 @@ enum fl_dst {
   FL_DST_STUTTER_MIX, FL_DST_FX_MIX, FL_DST_FX_FEEDBACK,
   FL_DST_FX1_P1, FL_DST_FX1_MIX, FL_DST_FX2_P1, FL_DST_FX2_MIX, FL_DST_FX3_P1, FL_DST_FX3_MIX, FL_DST_FX4_P1, FL_DST_FX4_MIX,
   FL_DST_GLUE,
+  FL_DST_MG1_P1, FL_DST_MG1_MIX, FL_DST_MG2_P1, FL_DST_MG2_MIX, FL_DST_MG3_P1, FL_DST_MG3_MIX,   // 0.3: MANGLE
   FL_DST_COUNT
 };
 
@@ -135,6 +149,12 @@ typedef struct fl_params {
   double ex_pos;       // 0..1 where in the sample (Voice, Grains)
   double ex_speed;     // -1..2 (Voice, Grains) 1 = as recorded, 0 = holds on one spot
   double ex_formant;   // 0..1 (Voice) 1 = keeps the vowel
+  int ex_loop;         // 0..FL_LOOP_COUNT-1 (Loop)
+  int ex_loop_dir;     // fl_loop_dir
+  int ex_loop_mode;    // fl_loop_mode
+  int ex_loop_len;     // 0..FL_LOOP_LEN_COUNT-1
+  int ex_loop_slice;   // 0..FL_LOOP_SLICE_COUNT-1
+  int ex_loop_key;     // 1 = the loop follows the note, 0 = always at its own pitch
   // ENGINES
   fl_eng eng[FL_ENGINES];
   int eng_route;       // fl_engine_route
@@ -192,6 +212,9 @@ typedef struct fl_params {
   double fx_mix, fx_feedback, fx_width, fx_lowcut, fx_highcut;
   int fx_freeze;
   int fx_on;
+  // MANGLE (fl_mangle.h): three slots after the voices, before STUTTER
+  mg_slot mg[MG_SLOTS];
+  int mg_on;
   // GLUE (on the sum)
   double glue;         // 0..1 compression + saturation
   double body;         // -1..1 low shelf (about 140 Hz, +-6 dB)
@@ -256,6 +279,14 @@ const char* fl_dst_name(int d);
 const char* fl_grain_source_name(int s);
 const char* fl_play_mode_name(int m);
 const char* fl_rev_pitch_name(int p);
+const char* fl_loop_name(int i);
+const char* fl_loop_dir_name(int d);
+const char* fl_loop_mode_name(int m);
+const char* fl_loop_len_name(int i);
+const char* fl_loop_slice_name(int i);
+int fl_loop_overview(const fl_core*, int loop, float* mins, float* maxs, int npts);   // 0 while not ready / no sample
+int fl_loops_ready(void);              // 1 once the built-in loops are made (they are made in the background when the first FLIMMER opens)
+void fl_loops_wait(void);              // blocks until they are (offline renders and tests)
 
 #ifdef __cplusplus
 }

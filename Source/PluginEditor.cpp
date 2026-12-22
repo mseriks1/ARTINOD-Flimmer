@@ -235,6 +235,7 @@ const char* exciterHelp (int t)
         "A wavetable at the note's pitch (choose it on the right).",
         "A sung sound or your own sample, at the note's pitch.",
         "Grains of a sung sound or your own sample, at the note's pitch.",
+        "An audio loop in the song's tempo and the note's key. Play it backwards, ping-pong or in pieces.",
     };
     return h[juce::jlimit (0, FL_EX_COUNT - 1, t)];
 }
@@ -258,7 +259,12 @@ ExcitePanel::ExcitePanel (FlimmerProcessor& p) : Section ("EXCITE", flc::amber.w
         });
     };
     clear.setTooltip ("Forget your sample (back to a built-in sound)");
-    clear.onClick = [this] { proc.clearSample(); if (source.getSelectedItemIndex() == FL_GS_USER) source.setSelectedItemIndex (FL_GS_AAH); };
+    clear.onClick = [this]
+    {
+        proc.clearSample();
+        if (source.getSelectedItemIndex() == FL_GS_USER) source.setSelectedItemIndex (FL_GS_AAH);
+        if (loop.getSelectedItemIndex() == FL_LOOP_USER) loop.setSelectedItemIndex (0);
+    };
     for (juce::Component* c : { (juce::Component*) &type, (juce::Component*) &wave, (juce::Component*) &source, (juce::Component*) &load,
                                 (juce::Component*) &clear, (juce::Component*) &info })
         addAndMakeVisible (c);
@@ -281,6 +287,28 @@ ExcitePanel::ExcitePanel (FlimmerProcessor& p) : Section ("EXCITE", flc::amber.w
     info.setFont (juce::FontOptions (11.f));
     info.setColour (juce::Label::textColourId, flc::dim);
     info.setInterceptsMouseClicks (false, false);
+    // LOOP
+    loop.attach (proc.apvts, fl::id::exloop);
+    loop.setTooltip ("The loop (made by FLIMMER), or Your sample (LOAD, or drag a loop onto the picture). It plays in the song's tempo.");
+    ldir.attach (proc.apvts, "exldir");
+    ldir.setTooltip ("Forward, Reverse (the whole loop backwards), Ping-pong, Reverse slices (in order, each piece backwards), Shuffle (the pieces in a new order), Shuffle + rev");
+    lmode.attach (proc.apvts, "exlmode");
+    lmode.setTooltip ("Sync: the loop keeps the song's tempo on every note. Tape: higher notes play it faster, like a tape");
+    llen.attach (proc.apvts, "exllen");
+    llen.setTooltip ("How long the loop lasts in the song (Auto = as it was made: 2 bars, or your sample's length)");
+    lslice.attach (proc.apvts, "exlslice");
+    lslice.setTooltip ("How long the pieces are for Reverse slices and Shuffle");
+    lkey.attach (proc.apvts, "exlkey", flc::amber);
+    lkey.setTooltip ("On: the loop is transposed to the note you play (from C3). Off: it stays at its own pitch (drums), only the engines follow the note");
+    lstartAtt = std::make_unique<SliderAtt> (proc.apvts, "exspos", lstart);
+    lstart.setTooltip ("START: where in the loop a note starts (when the song is stopped), and an offset when it plays");
+    lstart.setTextValueSuffix ("");
+    lstart.textFromValueFunction = [] (double v) { return "START " + juce::String (juce::roundToInt (v * 100.0)) + " %"; };
+    lstart.setColour (juce::Slider::trackColourId, flc::amber.withAlpha (0.45f));
+    lstart.setTextBoxStyle (juce::Slider::NoTextBox, true, 0, 0);
+    for (juce::Component* c : { (juce::Component*) &loop, (juce::Component*) &ldir, (juce::Component*) &lmode, (juce::Component*) &llen,
+                                (juce::Component*) &lslice, (juce::Component*) &lkey, (juce::Component*) &lstart })
+        addChildComponent (c);
 }
 
 void ExcitePanel::resized()
@@ -295,18 +323,28 @@ void ExcitePanel::resized()
     view = { 10, 120, 232, 88 };
     info.setBounds (8, 210, getWidth() - 16, 18);
     for (int i = 0; i < 3; ++i) { wk[i].setBounds (248 + i * 62, 120, 62, 88); sk[i].setBounds (248 + i * 62, 120, 62, 88); }
+    loop.setBounds (202, 4, 150, 22);
+    ldir.setBounds (248, 122, 104, 22);
+    lmode.setBounds (356, 122, getWidth() - 364, 22);
+    llen.setBounds (248, 150, 82, 22);
+    lslice.setBounds (334, 150, 56, 22);
+    lkey.setBounds (394, 150, getWidth() - 400, 22);
+    lstart.setBounds (248, 180, getWidth() - 256, 22);
 }
 
 void ExcitePanel::showFor (int t)
 {
-    const bool isWave = t == FL_EX_WAVE, isSample = t == FL_EX_VOICE || t == FL_EX_GRAINS;
+    const bool isWave = t == FL_EX_WAVE, isSample = t == FL_EX_VOICE || t == FL_EX_GRAINS, isLoop = t == FL_EX_LOOP;
     wave.setVisible (isWave);
     source.setVisible (isSample);
-    load.setVisible (isSample);
-    clear.setVisible (isSample);
+    load.setVisible (isSample || isLoop);
+    clear.setVisible (isSample || isLoop);
     for (auto& x : wk) x.setVisible (isWave);
     for (auto& x : sk) x.setVisible (isSample);
-    view.setWidth (isWave || isSample ? 232 : getWidth() - 20);
+    for (juce::Component* c : { (juce::Component*) &loop, (juce::Component*) &ldir, (juce::Component*) &lmode, (juce::Component*) &llen,
+                                (juce::Component*) &lslice, (juce::Component*) &lkey, (juce::Component*) &lstart })
+        c->setVisible (isLoop);
+    view.setWidth (isWave || isSample || isLoop ? 232 : getWidth() - 20);
 }
 
 void ExcitePanel::paint (juce::Graphics& g)
@@ -329,6 +367,49 @@ void ExcitePanel::paint (juce::Graphics& g)
         }
         g.setColour (flc::amber);
         g.strokePath (p, juce::PathStrokeType (1.6f));
+        return;
+    }
+    if (t == FL_EX_LOOP)
+    {
+        const int n = (int) mins.size();
+        if (n > 0)
+        {
+            // the slices (when they matter), the waveform, the play head
+            if (shownDir >= FL_LD_REV_SLICES)
+            {
+                static const double sliceBeats[FL_LOOP_SLICE_COUNT] = { 0.25, 0.5, 1.0, 2.0 };
+                static const double lenBeats[FL_LOOP_LEN_COUNT] = { 8.0, 1.0, 2.0, 4.0, 8.0, 16.0 };
+                const double beats = shownLoop == FL_LOOP_USER && shownLen == 0 ? 8.0 : lenBeats[juce::jlimit (0, FL_LOOP_LEN_COUNT - 1, shownLen)];
+                const int slices = juce::jlimit (1, 128, juce::roundToInt (beats / sliceBeats[juce::jlimit (0, FL_LOOP_SLICE_COUNT - 1, shownSlice)]));
+                for (int i = 0; i < slices; ++i)
+                {
+                    const float x0 = r.getX() + r.getWidth() * i / (float) slices;
+                    g.setColour ((i & 1) ? flc::panel.withAlpha (0.6f) : flc::bg);
+                    g.fillRect (juce::Rectangle<float> (x0, r.getY(), r.getWidth() / (float) slices, r.getHeight()));
+                }
+            }
+            g.setColour (flc::amber.withAlpha (0.7f));
+            for (int i = 0; i < n; ++i)
+            {
+                const float x = r.getX() + 2.f + (r.getWidth() - 4.f) * i / (float) n;
+                g.drawVerticalLine ((int) x, r.getCentreY() - maxs[(size_t) i] * r.getHeight() * 0.48f, r.getCentreY() - mins[(size_t) i] * r.getHeight() * 0.48f + 1.f);
+            }
+            // a direction arrow
+            g.setColour (flc::text.withAlpha (0.6f));
+            g.setFont (juce::FontOptions (11.f));
+            static const char* arrows[FL_LD_COUNT] = { ">>", "<<", "<>", "< < <", "? ? ?", "?< ?>" };
+            g.drawText (arrows[juce::jlimit (0, FL_LD_COUNT - 1, shownDir)], r.reduced (4.f, 2.f), juce::Justification::topRight);
+        }
+        else
+        {
+            g.setColour (flc::dim);
+            g.setFont (juce::FontOptions (12.f));
+            g.drawText (shownLoop == FL_LOOP_USER ? "Drop a loop here (or press LOAD)" : "Making the loops...", r, juce::Justification::centred);
+        }
+        g.setColour (flc::text.withAlpha (0.5f));
+        g.drawVerticalLine ((int) (r.getX() + posParam * r.getWidth()), r.getY(), r.getBottom());
+        g.setColour (flc::text);
+        g.fillRect (juce::Rectangle<float> (r.getX() + (float) playPos * r.getWidth() - 1.f, r.getY(), 2.f, r.getHeight()));
         return;
     }
     if (t == FL_EX_VOICE || t == FL_EX_GRAINS)
@@ -388,8 +469,28 @@ void ExcitePanel::refresh (const fl_state& st)
         showFor (t);
         shownSerial = -1;
         shownWave = -1;
+        shownLoop = -1;
         if (t != FL_EX_VOICE && t != FL_EX_GRAINS) info.setText (exciterHelp (t), juce::dontSendNotification);
         repaint();
+    }
+    if (t == FL_EX_LOOP)
+    {
+        const int l = loop.getSelectedItemIndex(), dir = ldir.getSelectedItemIndex(), sl = lslice.getSelectedItemIndex(), ln = llen.getSelectedItemIndex();
+        const bool ready = fl_loops_ready() != 0;
+        if (l != shownLoop || ready != loopsReady || (l == FL_LOOP_USER && proc.sampleSerial() != shownSerial))
+        {
+            shownLoop = l; loopsReady = ready; shownSerial = proc.sampleSerial();
+            if (! proc.loopOverview (l, mins, maxs, 300)) { mins.clear(); maxs.clear(); }
+            if (l == FL_LOOP_USER)
+                info.setText (st.user_sample ? "Your loop: " + proc.sampleName() + "  (it fits the tempo; KEY off keeps its pitch)"
+                                             : "No loop yet: press LOAD or drop a file (it is fitted to the song's tempo)", juce::dontSendNotification);
+            else info.setText (exciterHelp (t), juce::dontSendNotification);
+            repaint();
+        }
+        if (dir != shownDir || sl != shownSlice || ln != shownLen) { shownDir = dir; shownSlice = sl; shownLen = ln; repaint (view); }
+        const double pp = proc.apvts.getRawParameterValue ("exspos")->load();
+        if (std::abs (st.ex_play_pos - playPos) > 0.001 || std::abs (pp - posParam) > 0.001) { playPos = st.ex_play_pos; posParam = pp; repaint (view); }
+        return;
     }
     if (t == FL_EX_WAVE)
     {
@@ -946,6 +1047,151 @@ void FxPage::refresh()
     for (auto& s : slots) s->refresh();
 }
 
+// -------------------------------------------------------------- MANGLE
+namespace
+{
+juce::Colour mgColour (int t)
+{
+    static const juce::Colour c[MG_COUNT] = { juce::Colour (0xff5a5870), juce::Colour (0xff7fe0ff), juce::Colour (0xfff0d264), juce::Colour (0xffd98b6a),
+                                              juce::Colour (0xfff5704f), juce::Colour (0xffa78bfa), juce::Colour (0xff5fe3b0), juce::Colour (0xff6fa8ff),
+                                              juce::Colour (0xffff9ad5), juce::Colour (0xffc6e06a), juce::Colour (0xffff7bd0) };
+    return c[juce::jlimit (0, MG_COUNT - 1, t)];
+}
+const char* mangleHelp (int t)
+{
+    static const char* h[MG_COUNT] = {
+        "Empty place. Choose an effect above.",
+        "Moves every frequency by the same amount: bells turn inharmonic, feedback spirals up or down forever.",
+        "Multiplies by a tone. TRACK on: the tone follows the note, so it stays musical.",
+        "Fewer bits and a lower sample rate: grit, aliasing, old samplers.",
+        "Folds the wave back on itself: hard, bright, metallic harmonics.",
+        "Holds or smears the spectrum. FREEZE on: the sound stops in time and keeps sounding.",
+        "Six sweeping notches: the classic swirl, deep with feedback.",
+        "A short swept echo: jets and metallic combs.",
+        "Cuts the sound into pieces in time: repeats, reversed pieces and half-speed slips.",
+        "Slows the sound down to a stop like a tape. AUTO does it every few bars.",
+        "Plays what you just played backwards, in time: a real reverse of your own playing.",
+    };
+    return h[juce::jlimit (0, MG_COUNT - 1, t)];
+}
+}
+
+MangleSlot::MangleSlot (FlimmerProcessor& p, int s) : proc (p), slot (s)
+{
+    title = juce::String (s + 1);
+    for (int t = 0; t < MG_COUNT; ++t) type.addItem (mg_type_name (t), t + 1);
+    type.onChange = [this] { if (! updating) proc.changeMangleType (slot, type.getSelectedItemIndex()); };
+    addAndMakeVisible (type);
+    on.attach (proc.apvts, fl::id::mgOn (slot), flc::accent);
+    addAndMakeVisible (on);
+    left.onClick = [this] { proc.swapMangle (slot, slot - 1); };
+    right.onClick = [this] { proc.swapMangle (slot, slot + 1); };
+    left.setEnabled (slot > 0);
+    right.setEnabled (slot < MG_SLOTS - 1);
+    left.setTooltip ("Move this effect one place earlier");
+    right.setTooltip ("Move this effect one place later");
+    addAndMakeVisible (left);
+    addAndMakeVisible (right);
+    for (int j = 0; j < MG_PARAMS; ++j)
+    {
+        k[j].attach (proc.apvts, fl::id::mgP (slot, j), "", flc::accent);
+        k[j].slider.textFromValueFunction = [this, j] (double v)
+        {
+            char buf[48];
+            mg_param_text (juce::jmax (0, shownType), j, v, buf, (int) sizeof buf);
+            return juce::String (buf);
+        };
+        addAndMakeVisible (k[j]);
+    }
+    help.setFont (juce::FontOptions (11.5f));
+    help.setColour (juce::Label::textColourId, flc::dim);
+    help.setJustificationType (juce::Justification::topLeft);
+    help.setInterceptsMouseClicks (false, false);
+    addAndMakeVisible (help);
+    mixAtt = std::make_unique<SliderAtt> (proc.apvts, fl::id::mgMix (slot), mix);
+    mix.getProperties().set ("prefix", "MIX  ");
+    mix.setDoubleClickReturnValue (true, 1.0);
+    addAndMakeVisible (mix);
+}
+
+void MangleSlot::resized()
+{
+    type.setBounds (28, 6, 130, 22);
+    on.setBounds (164, 6, 44, 22);
+    left.setBounds (getWidth() - 66, 6, 28, 22);
+    right.setBounds (getWidth() - 34, 6, 28, 22);
+    const int cw = (getWidth() - 12) / MG_PARAMS;
+    for (int j = 0; j < MG_PARAMS; ++j) k[j].setBounds (6 + j * cw, 36, cw, 100);
+    help.setBounds (12, 142, getWidth() - 24, 48);
+    mix.setBounds (12, getHeight() - 32, getWidth() - 24, 24);
+}
+
+void MangleSlot::paint (juce::Graphics& g)
+{
+    edge = shownType > 0 && on.getToggleState() ? mgColour (shownType).withAlpha (0.6f) : flc::line;
+    const auto r = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (flc::panel);
+    g.fillRoundedRectangle (r, flc::corner);
+    g.setColour (edge);
+    g.drawRoundedRectangle (r, flc::corner, 1.1f);
+    g.setColour (mgColour (shownType));
+    g.setFont (juce::FontOptions (18.f, juce::Font::bold));
+    g.drawText (title, 6, 6, 20, 22, juce::Justification::centred);
+}
+
+void MangleSlot::refresh()
+{
+    const int t = juce::jlimit (0, MG_COUNT - 1, (int) std::lround (proc.apvts.getRawParameterValue (fl::id::mgType (slot))->load()));
+    if (t == shownType) return;
+    shownType = t;
+    updating = true;
+    type.setSelectedItemIndex (t, juce::dontSendNotification);
+    updating = false;
+    const auto col = mgColour (t);
+    for (int j = 0; j < MG_PARAMS; ++j)
+    {
+        k[j].name.setText (mg_param_name (t, j), juce::dontSendNotification);
+        k[j].setColour (col);
+        k[j].setVisible (t != MG_OFF);
+        k[j].slider.updateText();
+    }
+    help.setText (mangleHelp (t), juce::dontSendNotification);
+    mix.setColour (juce::Slider::rotarySliderFillColourId, col);
+    mix.setVisible (t != MG_OFF);
+    on.setColour (juce::ToggleButton::tickColourId, col);
+    repaint();
+}
+
+ManglePage::ManglePage (FlimmerProcessor& p) : proc (p)
+{
+    for (int s = 0; s < MG_SLOTS; ++s)
+    {
+        slots[s] = std::make_unique<MangleSlot> (proc, s);
+        addAndMakeVisible (*slots[s]);
+    }
+    addAndMakeVisible (global);
+    on.attach (proc.apvts, "mgon", flc::accent);
+    global.addAndMakeVisible (on);
+    info.setText ("Each place can be modulated: Mangle N knob 1 and Mangle N mix are targets in the MODULATION page.", juce::dontSendNotification);
+    info.setFont (juce::FontOptions (11.5f));
+    info.setColour (juce::Label::textColourId, flc::dim);
+    global.addAndMakeVisible (info);
+}
+
+void ManglePage::resized()
+{
+    const int sw = (getWidth() + 8) / MG_SLOTS;
+    for (int s = 0; s < MG_SLOTS; ++s) slots[s]->setBounds (s * sw, 0, sw - 8, 300);
+    global.setBounds (0, 308, getWidth(), getHeight() - 308);
+    on.setBounds (getWidth() - 130, 6, 120, 22);
+    info.setBounds (10, 28, getWidth() - 150, 22);
+}
+
+void ManglePage::refresh()
+{
+    for (auto& s : slots) s->refresh();
+}
+
 // -------------------------------------------------------------- preset browser
 PresetBrowser::Row::Row (const juce::String& name, const juce::String& i, bool cur, bool usr) : juce::Button (name), info (i), current (cur), user (usr)
 {
@@ -1113,7 +1359,7 @@ void PresetBrowser::paint (juce::Graphics& g)
 
 // -------------------------------------------------------------- editor
 FlimmerEditor::FlimmerEditor (FlimmerProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), excite (p), engA (p, 0), engB (p, 1), reverse (p), modPage (p), stutterPage (p), fxPage (p),
+    : AudioProcessorEditor (&p), proc (p), excite (p), engA (p, 0), engB (p, 1), reverse (p), modPage (p), stutterPage (p), fxPage (p), manglePage (p),
       keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard), browser (p)
 {
     setLookAndFeel (&look);
@@ -1206,8 +1452,8 @@ FlimmerEditor::FlimmerEditor (FlimmerProcessor& p)
         macroBox.addAndMakeVisible (l);
     }
 
-    const char* tabNames[3] = { "MODULATION", "STUTTER", "SPACE" };
-    for (int i = 0; i < 3; ++i)
+    const char* tabNames[4] = { "MODULATION", "MANGLE", "STUTTER", "SPACE" };
+    for (int i = 0; i < 4; ++i)
     {
         tabs[i].setButtonText (tabNames[i]);
         tabs[i].onClick = [this, i] { showPage (i); };
@@ -1216,6 +1462,7 @@ FlimmerEditor::FlimmerEditor (FlimmerProcessor& p)
     canvas.addAndMakeVisible (modPage);
     canvas.addChildComponent (stutterPage);
     canvas.addChildComponent (fxPage);
+    canvas.addChildComponent (manglePage);
     keyboard.setAvailableRange (24, 108);
     keyboard.setOctaveForMiddleC (3);
     keyboard.setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, flc::accent.withAlpha (0.6f));
@@ -1251,11 +1498,12 @@ void FlimmerEditor::setZoom (float z)
 
 void FlimmerEditor::showPage (int i)
 {
-    page = juce::jlimit (0, 2, i);
+    page = juce::jlimit (0, 3, i);
     modPage.setVisible (page == 0);
-    stutterPage.setVisible (page == 1);
-    fxPage.setVisible (page == 2);
-    for (int t = 0; t < 3; ++t)
+    manglePage.setVisible (page == 1);
+    stutterPage.setVisible (page == 2);
+    fxPage.setVisible (page == 3);
+    for (int t = 0; t < 4; ++t)
     {
         tabs[t].setColour (juce::TextButton::buttonColourId, t == page ? flc::accent.darker (0.65f) : flc::panel);
         tabs[t].setColour (juce::TextButton::textColourOffId, t == page ? flc::text : flc::dim);
@@ -1349,11 +1597,12 @@ void FlimmerEditor::resized()
         macroNames[m].setBounds (6, 24 + m * 92, 138, 18);
         macros[m].setBounds (25, 40 + m * 92, 100, 74);
     }
-    for (int i = 0; i < 3; ++i) tabs[i].setBounds (168 + i * 130, yC, 124, 26);
+    for (int i = 0; i < 4; ++i) tabs[i].setBounds (168 + i * 130, yC, 124, 26);
     const juce::Rectangle<int> pageArea (168, yC + 32, 1060, 366);
     modPage.setBounds (pageArea);
     stutterPage.setBounds (pageArea);
     fxPage.setBounds (pageArea);
+    manglePage.setBounds (pageArea);
     playBox.setBounds (1234, yC, 154, 398);
     play.setBounds (10, 24, 134, 22);
     for (int i = 0; i < 4; ++i) pk[i].setBounds (4 + (i % 2) * 73, 52 + (i / 2) * 104, 73, 100);
@@ -1386,6 +1635,7 @@ void FlimmerEditor::timerCallback()
     if (page == 0) modPage.refresh (st);
     if (page == 1) stutterPage.refresh (st);
     fxPage.refresh();
+    manglePage.refresh();
     for (int m = 0; m < FL_MACROS; ++m)
         if (! macroNames[m].isBeingEdited()) macroNames[m].setText (proc.macroName (m), juce::dontSendNotification);
     repaint (juce::Rectangle<int> (1160, 10, 240, 44).transformedBy (canvas.getTransform()));

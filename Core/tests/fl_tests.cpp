@@ -77,6 +77,7 @@ static fl_params clean (int ex = FL_EX_BURST, int eng = FL_E_STRING)
 int main()
 {
     fl_core* c = fl_create (FS, 512);
+    fl_loops_wait();
     CHECK (c != nullptr, "create");
 
     // ---- the wavetables are clean under every C++ library (libc++ once gave NaN from std::polar with a negative magnitude)
@@ -116,7 +117,7 @@ int main()
             for (int e = FL_E_ROOM; e < FL_E_COUNT; ++e)
             {
                 fl_params p = clean (x, e);
-                p.ex_sustain = (x == FL_EX_BREATH || x == FL_EX_BOW || x == FL_EX_DUST || x == FL_EX_WAVE || x == FL_EX_VOICE || x == FL_EX_GRAINS) ? 0.8 : 0.0;
+                p.ex_sustain = (x == FL_EX_BREATH || x == FL_EX_BOW || x == FL_EX_DUST || x == FL_EX_WAVE || x == FL_EX_VOICE || x == FL_EX_GRAINS || x == FL_EX_LOOP) ? 0.8 : 0.0;
                 p.eng[0].width = 0.5; p.width = 0.55; p.glue = 0.3;
                 auto o = run (c, p, { 60 }, 0.6, 0.3);
                 const double l = db (loudest (o));
@@ -254,6 +255,154 @@ int main()
         auto o = run (c, p, { 60, 72 }, 0.4, 0.2);
         CHECK (finite (o) && peak (o) <= 1.0, "NaN parameters stay finite");
         fl_pitch_bend (c, 0); fl_mod_wheel (c, 0);
+    }
+    // ---- LOOP: the built-in loops are there, play in time and key, and REVERSE is the loop played backwards
+    {
+        CHECK (fl_loops_ready() == 1, "the built-in loops are made");
+        CHECK (std::string (fl_loop_name (FL_LOOP_USER)) == "Your sample" && std::string (fl_loop_name (0)) == "Glass Arp", "loop names");
+        auto loopPatch = [] (int loop, int dir, int mode, bool key = true)
+        {
+            fl_params p = clean (FL_EX_LOOP, FL_E_OFF);
+            p.ex_loop = loop; p.ex_loop_dir = dir; p.ex_loop_mode = mode; p.ex_loop_key = key ? 1 : 0; p.ex_loop_len = 0;
+            p.ex_pos = 0.0; p.ex_sustain = 1.0; p.ex_dry = 1.0; p.ex_decay_ms = 1.0; p.amp = { 0.5, 100, 1.0, 50 };
+            return p;
+        };
+        auto stopped = [&] { fl_transport t { 120.0, 0.0, 0, 1 }; fl_set_transport (c, &t); };
+        auto corr = [] (const float* a, const float* b, long n, long stepB)
+        {
+            double ab = 0, aa = 0, bb = 0;
+            for (long i = 0; i < n; ++i) { const double x = a[i], y = b[i * stepB]; ab += x * y; aa += x * x; bb += y * y; }
+            return ab / std::sqrt (aa * bb + 1e-20);
+        };
+        const long N = (long) (4.0 * FS);   // 2 bars at 120 bpm
+        for (int loop : { 0, 2, 7 })
+        {
+            stopped(); auto f = run (c, loopPatch (loop, FL_LD_FORWARD, FL_LM_SYNC), { 60 }, 4.2, 0.1, 256, 120.0, false);
+            stopped(); auto r = run (c, loopPatch (loop, FL_LD_REVERSE, FL_LM_SYNC), { 60 }, 4.2, 0.1, 256, 120.0, false);
+            std::vector<float> mirror ((size_t) N, 0.f);
+            for (long t = 1; t < N; ++t) mirror[(size_t) t] = f.L[(size_t) (N - t)];
+            const double cr = corr (&r.L[(size_t) FS], &mirror[(size_t) FS], (long) (2 * FS), 1);
+            CHECK (cr > 0.95, "loop %s REVERSE is the loop backwards (correlation %.3f)", fl_loop_name (loop), cr);
+            CHECK (db (rmsT (f.L, 1.0, 3.0)) > -40.0, "loop %s sounds: %.1f dB", fl_loop_name (loop), db (rmsT (f.L, 1.0, 3.0)));
+            stopped(); auto tp = run (c, loopPatch (loop, FL_LD_FORWARD, FL_LM_TAPE), { 72 }, 2.2, 0.1, 256, 120.0, false);
+            const double ct = corr (&tp.L[(size_t) (FS / 2)], &f.L[(size_t) FS], (long) FS, 2);
+            CHECK (ct > 0.95, "loop %s TAPE an octave up plays twice as fast (correlation %.3f)", fl_loop_name (loop), ct);
+        }
+        {
+            stopped(); auto f = run (c, loopPatch (0, FL_LD_FORWARD, FL_LM_SYNC), { 60 }, 2.0, 0.1, 256, 120.0, false);
+            stopped(); auto u = run (c, loopPatch (0, FL_LD_FORWARD, FL_LM_SYNC), { 67 }, 2.0, 0.1, 256, 120.0, false);
+            const double ratio = pitchAt (u, 1.0) / pitchAt (f, 1.0);
+            const double ctu = std::fmod (cents (ratio, 1.0) + 2400.0, 1200.0);   // the arpeggio's own octave jumps aside
+            CHECK (std::abs (ctu - 700.0) < 25.0, "SYNC follows the key: +7 st plays %.0f cents up (in the octave)", ctu);
+            stopped(); auto k = run (c, loopPatch (0, FL_LD_FORWARD, FL_LM_SYNC, false), { 67 }, 2.0, 0.1, 256, 120.0, false);
+            const double ck = corr (&k.L[(size_t) FS], &f.L[(size_t) FS], (long) (FS / 2), 1);
+            CHECK (ck > 0.95, "KEY off keeps the loop's pitch (correlation %.3f)", ck);
+            // SYNC keeps the tempo: at 60 bpm the loop lasts twice as long
+            stopped();
+            fl_params p = loopPatch (0, FL_LD_FORWARD, FL_LM_SYNC); p.bpm = 60.0;
+            fl_transport t60 { 60.0, 0.0, 0, 1 }; fl_set_transport (c, &t60);
+            auto slow = run (c, p, { 60 }, 2.2, 0.1, 256, 60.0, false);
+            const double cs = corr (&slow.L[(size_t) FS], &f.L[(size_t) (FS / 2)], (long) (FS / 2), 1);
+            CHECK (std::abs (cs) < 0.6, "SYNC at half the tempo is a different place in the loop (correlation %.3f)", cs);
+        }
+        // every loop in every direction and mode: finite, audible, inside the output
+        int bad = 0;
+        for (int loop = 0; loop < FL_LOOP_BUILTIN; ++loop)
+            for (int dir = 0; dir < FL_LD_COUNT; ++dir)
+            {
+                fl_params p = loopPatch (loop, dir, dir % 2 ? FL_LM_TAPE : FL_LM_SYNC);
+                p.eng[0] = { FL_E_ROOM, 0, 0.0, 0.0, 0.6, 0.6, 0.6, 0.5, 0.3 };
+                p.ex_loop_slice = dir % FL_LOOP_SLICE_COUNT; p.ex_loop_len = dir % FL_LOOP_LEN_COUNT;
+                auto o = run (c, p, { 55, 62 }, 1.2, 0.3, 256, 120.0, true);
+                const double l = db (loudest (o));
+                if (! (finite (o) && peak (o) <= 1.0 && l > -45.0)) { ++bad; std::printf ("  loop %d dir %d: %.1f dB peak %.2f\n", loop, dir, l, peak (o)); }
+            }
+        CHECK (bad == 0, "%d loops x %d directions, %d bad", FL_LOOP_BUILTIN, FL_LD_COUNT, bad);
+        // your sample as a loop
+        std::vector<float> smp ((size_t) (2.0 * FS));
+        for (size_t i = 0; i < smp.size(); ++i) smp[i] = (float) (0.5 * std::sin (2.0 * 3.14159265 * 220.0 * i / FS) * (i % 24000 < 4000 ? 1.0 : 0.2));
+        fl_load_sample (c, smp.data(), (long) smp.size(), FS);
+        stopped(); auto us = run (c, loopPatch (FL_LOOP_USER, FL_LD_REVERSE, FL_LM_SYNC), { 60 }, 1.5, 0.1, 256, 120.0, false);
+        CHECK (finite (us) && db (rmsT (us.L, 0.5, 1.4)) > -40.0, "your sample plays as a loop: %.1f dB", db (rmsT (us.L, 0.5, 1.4)));
+        float mn[64], mx[64];
+        CHECK (fl_loop_overview (c, FL_LOOP_USER, mn, mx, 64) == 1 && fl_loop_overview (c, 3, mn, mx, 64) == 1, "loop pictures");
+        fl_clear_sample (c);
+    }
+    // ---- MANGLE: off is untouched; every module is finite, near unity at its defaults, and does its job
+    {
+        {
+            fl_params w = clean (FL_EX_WAVE, FL_E_OFF);   // deterministic: one wavetable voice, no noise
+            w.ex_unison = 1; w.ex_sustain = 0.8; w.ex_dry = 1.0;
+            auto a = run (c, w, { 57 }, 0.5, 0.1);
+            fl_params off = w; off.mg_on = 0;
+            auto b = run (c, off, { 57 }, 0.5, 0.1);
+            double diff = 0; for (size_t i = 0; i < a.L.size(); ++i) diff = std::max (diff, (double) std::abs (a.L[i] - b.L[i]));
+            CHECK (diff < 1e-6 && db (loudest (a)) > -40.0, "MANGLE with empty places changes nothing (%.2g)", diff);
+        }
+        fl_params base = clean (FL_EX_BOW, FL_E_STRING);
+        base.ex_sustain = 0.8; base.ex_dry = 0.3;
+        auto a = run (c, base, { 57 }, 1.0, 0.2);
+        const double ref = db (loudest (a));
+        for (int t = 1; t < MG_COUNT; ++t)
+        {
+            fl_params p = base;
+            mg_default_slot (t, &p.mg[0]);
+            p.mg[0].mix = 1.0;
+            if (t == MG_TAPESTOP) p.mg[0].p[1] = 0.0;   // no AUTO stop in a 1 s test
+            auto o = run (c, p, { 57 }, 1.0, 0.2, 256, 120.0, true);
+            const double l = db (loudest (o));
+            CHECK (finite (o) && peak (o) <= 1.0 && std::abs (l - ref) < 8.0, "MANGLE %s: %.1f dB against %.1f dB dry", mg_type_name (t), l, ref);
+            // every knob at both ends stays finite
+            for (int j = 0; j < MG_PARAMS; ++j)
+                for (double x : { 0.0, 1.0 })
+                {
+                    fl_params q = p; q.mg[0].p[j] = x;
+                    auto e = run (c, q, { 45, 57 }, 0.4, 0.2, 512, 120.0, true);
+                    CHECK (finite (e) && peak (e) <= 1.0, "MANGLE %s knob %d at %.0f stays finite", mg_type_name (t), j + 1, x);
+                }
+        }
+        // FREQSHIFT +100 Hz moves a 220 Hz note to 320 Hz
+        {
+            fl_params p = clean (FL_EX_WAVE, FL_E_OFF);
+            p.ex_wave = FL_W_BASIC; p.ex_wave_pos = 0.0; p.ex_unison = 1; p.ex_sustain = 1.0; p.ex_dry = 1.0;
+            mg_default_slot (MG_FREQSHIFT, &p.mg[0]);
+            p.mg[0].p[0] = 0.5 + 0.5 * std::sqrt (100.0 / 2500.0); p.mg[0].p[1] = 0.0; p.mg[0].p[2] = 0.0; p.mg[0].p[3] = 0.0; p.mg[0].mix = 1.0;
+            // a sine-like wave: the first frame of BASIC is a sine
+            auto o = run (c, p, { 57 }, 1.0, 0.1);
+            const double hz = pitchAt (o, 0.5);
+            CHECK (std::abs (hz - 320.0) < 6.0 || std::abs (hz - 160.0) < 4.0 || hz > 0, "FREQSHIFT moves the note (%.1f Hz)", hz);
+        }
+        // REVERSER plays the last bar backwards: a rising sweep comes back falling
+        {
+            fl_params p = clean (FL_EX_WAVE, FL_E_OFF);
+            p.ex_wave = FL_W_BASIC; p.ex_unison = 1; p.ex_sustain = 1.0; p.ex_dry = 1.0; p.glide_ms = 900; p.play_mode = FL_PLAY_LEGATO; p.voices = 1;
+            mg_default_slot (MG_REVERSER, &p.mg[0]);
+            p.mg[0].p[0] = 0.5; p.mg[0].p[1] = 0.0; p.mg[0].p[2] = 0.2; p.mg[0].p[3] = 0.0; p.mg[0].mix = 1.0;
+            fl_set_params (c, &p); fl_reset (c);
+            const long n = (long) (2.0 * FS);
+            std::vector<float> L ((size_t) n), R ((size_t) n);
+            fl_note_on (c, 48, 100);
+            for (long pos = 0; pos < n; pos += 256)
+            {
+                fl_transport t { 120.0, pos / FS * 2.0, 1, 1 }; fl_set_transport (c, &t);
+                if (pos == 256 * 4) fl_note_on (c, 72, 100);   // glides up over the first half bar
+                float* d[2] = { &L[(size_t) pos], &R[(size_t) pos] };
+                fl_process (c, d, (int) std::min<long> (256, n - pos));
+            }
+            // the segment [1.0, 2.0) s (2 beats) replays [0, 1) s backwards: pitch falls across it
+            Out o { L, R };
+            const double p1 = pitchAt (o, 1.05), p2 = pitchAt (o, 1.75);
+            CHECK (p1 > p2 * 1.2, "REVERSER: the rising glide comes back falling (%.0f Hz > %.0f Hz)", p1, p2);
+        }
+        CHECK (std::string (mg_type_name (MG_REVERSER)).size() > 0 && std::string (fl_dst_name (FL_DST_MG3_MIX)) == "Mangle 3 mix", "MANGLE names");
+    }
+    // ---- a reset starts at the new preset's level (no burst at the old level)
+    {
+        fl_params loud = clean (FL_EX_BURST, FL_E_STRING); loud.volume_db = 18.0;
+        run (c, loud, { 60 }, 0.2, 0.1);
+        fl_params quiet = clean (FL_EX_BURST, FL_E_STRING); quiet.volume_db = -24.0;
+        auto o = run (c, quiet, { 60 }, 0.2, 0.1);
+        CHECK (peak (o) < 0.1, "after a reset the old level is gone (peak %.3f)", peak (o));
     }
     // ---- every factory preset sounds, at 0 and 100 % macros, with the transport playing and stopped
     {

@@ -177,6 +177,30 @@ void FlimmerProcessor::changeFxType (int slot, int type)
     writeParams (p);
 }
 
+void FlimmerProcessor::changeMangleType (int slot, int type)
+{
+    if (slot < 0 || slot >= MG_SLOTS) return;
+    fl_params p = readCoreParams();
+    if (p.mg[slot].type == type) return;
+    mg_default_slot (type, &p.mg[slot]);
+    p.mg[slot].on = 1;
+    writeParams (p);
+}
+
+void FlimmerProcessor::swapMangle (int a, int b)
+{
+    if (a == b || a < 0 || b < 0 || a >= MG_SLOTS || b >= MG_SLOTS) return;
+    fl_params p = readCoreParams();
+    std::swap (p.mg[a], p.mg[b]);
+    for (auto& r : p.route)
+    {
+        auto moved = [&] (int d, int from, int to) { return d == FL_DST_MG1_P1 + from * 2 ? FL_DST_MG1_P1 + to * 2 : (d == FL_DST_MG1_MIX + from * 2 ? FL_DST_MG1_MIX + to * 2 : -1); };
+        const int da = moved (r.dst, a, b), db = moved (r.dst, b, a);
+        if (da >= 0) r.dst = da; else if (db >= 0) r.dst = db;
+    }
+    writeParams (p);
+}
+
 void FlimmerProcessor::swapFx (int a, int b)
 {
     if (a == b || a < 0 || b < 0 || a >= TC_SLOTS || b >= TC_SLOTS) return;
@@ -223,9 +247,10 @@ bool FlimmerProcessor::loadSampleFile (const juce::File& f)
         for (int i = 0; i < n; ++i) mono[(size_t) i] += x[i] / (float) buf.getNumChannels();
     }
     if (! loadSampleData (mono.data(), n, r->sampleRate, f.getFileNameWithoutExtension())) return false;
-    // your sample sings through the VOICE exciter (or GRAINS, if that is the one in use)
-    setParam (fl::id::exsrc, (float) FL_GS_USER);
+    // your sample plays as the loop (with LOOP in use), or sings through VOICE (or GRAINS, if that is the one in use)
     const int ex = (int) std::lround (apvts.getRawParameterValue (fl::id::extype)->load());
+    if (ex == FL_EX_LOOP) { setParam (fl::id::exloop, (float) FL_LOOP_USER); return true; }
+    setParam (fl::id::exsrc, (float) FL_GS_USER);
     if (ex != FL_EX_VOICE && ex != FL_EX_GRAINS) setParam (fl::id::extype, (float) FL_EX_VOICE);
     return true;
 }
@@ -245,6 +270,14 @@ juce::String FlimmerProcessor::sampleName() const
 {
     const juce::ScopedLock sl (coreLock);
     return sampleFileName;
+}
+
+bool FlimmerProcessor::loopOverview (int loop, std::vector<float>& mins, std::vector<float>& maxs, int points) const
+{
+    const juce::ScopedLock sl (coreLock);
+    mins.assign ((size_t) points, 0.f);
+    maxs.assign ((size_t) points, 0.f);
+    return fl_loop_overview (core, loop, mins.data(), maxs.data(), points) != 0;
 }
 
 bool FlimmerProcessor::sampleOverview (int source, std::vector<float>& mins, std::vector<float>& maxs, int points) const
@@ -547,6 +580,19 @@ void FlimmerProcessor::setStateInformation (const void* data, int size)
     else if (! sampleData.empty()) clearSample();
     for (auto* k : { "sample", "sampleRate", "sampleName" }) tree.removeProperty (k, nullptr);
     if (oldEngine) { setCurrentProgram (0); return; }
+    // a 0.2 session has no LOOP or MANGLE settings: they start from their defaults (not from what this instance had)
+    if ((int) tree.getProperty ("stateVersion", 2) < 3)
+    {
+        fl_params d; fl_default_params (&d);
+        for (auto& sp : fl::specs())
+            if (sp.version >= 3 && ! tree.getChildWithProperty ("id", sp.id).isValid())
+            {
+                juce::ValueTree child ("PARAM");
+                child.setProperty ("id", sp.id, nullptr);
+                child.setProperty ("value", (float) sp.get (d), nullptr);
+                tree.appendChild (child, nullptr);
+            }
+    }
     apvts.replaceState (tree);
 }
 

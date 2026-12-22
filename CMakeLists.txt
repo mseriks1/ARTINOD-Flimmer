@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Flimmer VERSION 0.2.0)
+project(Flimmer VERSION 0.3.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,7 +23,8 @@ option(FLIMMER_COPY_AFTER_BUILD "Install plugins to the user plugin folders afte
 
 # --- the portable synth core (plain C++17, no JUCE). Core/ext holds the DSP shared with STUTTER, TAILCRAFT and TONEFALL ---
 add_library(flimmer_core STATIC
-    Core/src/flimmer.cpp Core/src/fl_presets.cpp
+    Core/src/flimmer.cpp Core/src/fl_presets.cpp Core/src/fl_mangle.cpp
+    Core/src/fl_loops.cpp
     Core/ext/stutter.cpp Core/ext/tailcraft.cpp Core/ext/tonefall.cpp)
 target_include_directories(flimmer_core PUBLIC Core/include Core/ext)
 set_target_properties(flimmer_core PROPERTIES POSITION_INDEPENDENT_CODE ON)

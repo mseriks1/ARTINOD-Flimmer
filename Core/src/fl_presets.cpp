@@ -34,7 +34,15 @@ enum { D_COLOR = FL_DST_EX_COLOR, D_EXLVL = FL_DST_EX_LEVEL, D_DRY = FL_DST_EX_D
        D_SWELL = FL_DST_SWELL, D_ECHO = FL_DST_ECHO, D_CUT = FL_DST_CUTOFF, D_RESO = FL_DST_RESO, D_DRIVE = FL_DST_DRIVE, D_SUB = FL_DST_SUB,
        D_AMP = FL_DST_AMP, D_PAN = FL_DST_PAN, D_PITCH = FL_DST_PITCH, D_STMIX = FL_DST_STUTTER_MIX, D_FXMIX = FL_DST_FX_MIX,
        D_FXFB = FL_DST_FX_FEEDBACK, D_FX1 = FL_DST_FX1_P1, D_FX1MIX = FL_DST_FX1_MIX, D_FX2 = FL_DST_FX2_P1, D_FX2MIX = FL_DST_FX2_MIX,
-       D_GLUE = FL_DST_GLUE };
+       D_GLUE = FL_DST_GLUE, D_MG1 = FL_DST_MG1_P1, D_MG1MIX = FL_DST_MG1_MIX, D_MG2 = FL_DST_MG2_P1, D_MG2MIX = FL_DST_MG2_MIX,
+       D_MG3 = FL_DST_MG3_P1, D_MG3MIX = FL_DST_MG3_MIX };
+// LOOP (0.3)
+enum { LOOP = FL_EX_LOOP };
+enum { LP_GLASS = 0, LP_PULSE, LP_DRUMS, LP_CHOIR, LP_BELLS, LP_DUST, LP_BASS, LP_KEYS, LP_RAIN, LP_BREATH, LP_VOX, LP_WOOD, LP_USER = FL_LOOP_USER };
+enum { LD_FWD = FL_LD_FORWARD, LD_REV = FL_LD_REVERSE, LD_PING = FL_LD_PINGPONG, LD_RSL = FL_LD_REV_SLICES, LD_SHUF = FL_LD_SHUFFLE, LD_SHR = FL_LD_SHUFFLE_REV };
+enum { SYNC = FL_LM_SYNC, TAPE = FL_LM_TAPE };
+enum { LEN_AUTO = 0, LEN_1B, LEN_2B, LEN_BAR, LEN_2BAR, LEN_4BAR };
+enum { SL16 = 0, SL8, SL4, SL2 };
 
 // --------------------------------------------------------------- the builder
 struct B {
@@ -47,6 +55,22 @@ struct B {
     p.ex_type = type; p.ex_level = level; p.ex_color = color; p.ex_decay_ms = decayMs; p.ex_sustain = sustain; return *this;
   }
   B& dens(double x) { p.ex_density = x; return *this; }
+  // LOOP: which loop, how it plays (the loop is heard through DRY and drives the engines)
+  B& loop(int which, int dir = LD_FWD, int mode = SYNC, int len = LEN_AUTO, int slice = SL8, bool key = true, double start = 0.0) {
+    p.ex_type = FL_EX_LOOP; p.ex_loop = which; p.ex_loop_dir = dir; p.ex_loop_mode = mode; p.ex_loop_len = len; p.ex_loop_slice = slice;
+    p.ex_loop_key = key ? 1 : 0; p.ex_pos = start;
+    if (p.ex_sustain <= 0.0) p.ex_sustain = 1.0;
+    return *this;
+  }
+  // MANGLE slot: knobs 0..1 as on the panel (missing ones keep the module's defaults)
+  B& mg(int slot, int type, std::initializer_list<double> v = {}, double mix = -1.0) {
+    mg_default_slot(type, &p.mg[slot]);
+    int j = 0;
+    for (double x : v) { if (j < MG_PARAMS) p.mg[slot].p[j] = clampv(x, 0.0, 1.0); ++j; }
+    if (mix >= 0.0) p.mg[slot].mix = mix;
+    p.mg[slot].on = 1; p.mg_on = 1;
+    return *this;
+  }
   B& dry(double x) { p.ex_dry = x; return *this; }
   B& wave(int w, double pos, int uni = 3, double det = 0.25) { p.ex_wave = w; p.ex_wave_pos = pos; p.ex_unison = uni; p.ex_detune = det; return *this; }
   B& voice(int src, double pos = 0.3, double speed = 0.0, double formant = 1.0) { p.ex_source = src; p.ex_pos = pos; p.ex_speed = speed; p.ex_formant = formant; return *this; }
@@ -752,6 +776,235 @@ P("FX", "Infinite Spiral", "A bowed shimmer that keeps climbing, fed back throug
   b.ex(BOW, 0.75, 0.5, 300, 0.8).A(SHIMMER, 0.9, 0.6, 0.6).filt(LP12, 10000).amp(60, 1000, 1.0, 5000)
    .fx(0, PIT(12, 6, 90, 40, 7000, 0), 0.5).fx(1, BIGHALL).fxg(0.35, 0.3).glue(0.3, 0.1, 0.2, 0.7)
    .tone().r(M2, A_SHAPE, -0.2).space().r(M4, D_FXFB, 0.5)),
+
+// ============================================================== LOOPS (0.3): audio loops in the song's tempo and the note's key, singing through the engines
+P("LOOPS", "Glass Arp Room", "A glassy arpeggio loop in time with the song, ringing a singing room at the note",
+  "TONE", "RING", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_GLASS).dry(0.85).A(ROOM, 0.7, 0.6, 0.6, 0.6).voices(4)
+   .filt(LP12, 12000).amp(1, 800, 1.0, 500).fx(0, HALL).fxg(0.22).glue(0.3, 0.1, 0.2)
+   .tone().r(M2, A_LVL, 0.4).space().r(M4, D_POS, 0.5)),
+P("LOOPS", "Pulse Strings", "Gated saw chords in eighths, strummed into tuned strings",
+  "TONE", "STRINGS", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_PULSE).dry(0.8).A(STRING, 0.62, 0.6, 0.2, 0.55).voices(4)
+   .filt(LP12, 9000, 0.15).amp(1, 800, 1.0, 400).fx(0, PLATE).fxg(0.2).glue(0.35)
+   .tone().r(M2, A_LVL, 0.4).space().r(M4, D_POS, 0.5)),
+P("LOOPS", "Tape Drum Comb", "A drum loop that keeps its own pitch, tuned to the note by a comb",
+  "TONE", "TUNE", "SPACE", "TAPE", 48,
+  b.ex(LOOP, 0.6, 0.5, 5, 1.0).loop(LP_DRUMS, LD_FWD, SYNC, LEN_AUTO, SL8, false).dry(0.85).A(COMB, 0.5, 0.6, 0.4, 0.45).mono(0.0, false)
+   .filt(LP12, 14000).amp(1, 800, 1.0, 300).fx(0, TAP(5, 15, 10, 10, 9000, -55), 0.7).fx(1, PLATE, 0.3).fxg(0.3).glue(0.45, 0.3, 0.1)
+   .tone().r(M2, A_LVL, 0.5).space().r(M4, D_FX1MIX, 0.4)),
+P("LOOPS", "Choir Chop Hall", "Chopped choir in eighths, its notes following the key, with a shimmer above",
+  "TONE", "SHIMMER", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_CHOIR).dry(0.85).A(ROOM, 0.7, 0.55, 0.5, 0.5).Bb(SHIMMER, 0.6, 0.6, 0.6, 0.3).voices(4)
+   .filt(LP12, 10000).amp(1, 800, 1.0, 500).fx(0, HALL).fxg(0.25).glue(0.3)
+   .tone().r(M2, B_LVL, 0.5).space().r(M4, D_POS, 0.5)),
+P("LOOPS", "Bell Steps Cloud", "Long bells on every beat, blurred into a cloud",
+  "TONE", "CLOUD", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_BELLS).dry(0.75).A(CLOUD, 0.75, 0.6, 0.6, 0.5).voices(4)
+   .filt(LP12, 12000).amp(1, 800, 1.0, 900).fx(0, AIRY).fxg(0.25).glue(0.3, 0.0, 0.25)
+   .tone().r(M2, A_LVL, 0.5).space().r(M4, D_POS, 0.5)),
+P("LOOPS", "Dust Groove Body", "Crackle, thumps and swishes in time, ringing a metal body at the note",
+  "TONE", "METAL", "SPACE", "SCRUB", 48,
+  b.ex(LOOP, 0.7, 0.5, 5, 1.0).loop(LP_DUST, LD_FWD, SYNC, LEN_AUTO, SL8, false).dry(0.7).A(BODY, 0.6, 0.55, 0.4, 0.6).voices(3)
+   .filt(LP12, 10000).amp(1, 800, 1.0, 600).fx(0, PLATE).fxg(0.25).glue(0.35, 0.25)
+   .tone().r(M2, A_SHAPE, 0.5).space().r(M4, D_POS, 0.5)),
+P("LOOPS", "Walking Bass String", "A plucky walking bass loop, transposed by the key, through a low string",
+  "TONE", "STRING", "SPACE", "DRIVE", 60,
+  b.ex(LOOP, 0.6, 0.5, 5, 1.0).loop(LP_BASS).dry(0.9).A(STRING, 0.5, 0.5, 0.1, 0.4).mono(0.0, false)
+   .filt(LP24, 5000, 0.2).drive(0.15).amp(1, 800, 1.0, 250).fx(0, PLATE, 0.4).fxg(0.12).glue(0.45, 0.4, 0.0)
+   .tone().r(M2, A_LVL, 0.5).space().r(M4, D_DRIVE, 0.6)),
+P("LOOPS", "Soft Keys Vowel", "Electric-piano chords in a two-bar loop, sung through a moving vowel",
+  "TONE", "VOWEL", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_KEYS).dry(0.8).A(VOWEL, 0.55, 0.6, 0.3, 0.5).voices(3).lfoS(0, TRI, D1BAR).r(L1, A_SHAPE, 0.4)
+   .filt(LP12, 9000).amp(1, 800, 1.0, 600).fx(0, CHO(0.4, 35, 2, 9, 0, 80), 0.4).fx(1, HALL, 0.6).fxg(0.25).glue(0.3)
+   .tone().r(M2, A_LVL, 0.5).space().r(M4, D_POS, 0.5)),
+P("LOOPS", "Granular Rain Shimmer", "Pentatonic raindrops over three octaves, spiralling up through a shimmer",
+  "TONE", "SPIRAL", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_RAIN).dry(0.75).A(SHIMMER, 0.7, 0.6, 0.7, 0.45).voices(4)
+   .filt(LP12, 14000).amp(1, 800, 1.0, 900).fx(0, AIRY).fxg(0.3).glue(0.3, 0.0, 0.25)
+   .tone().r(M2, A_SHAPE, 0.4).space().r(M4, D_POS, 0.5)),
+P("LOOPS", "Breath Waves Room", "Breathing chords that swell twice a bar, filling a tuned room",
+  "TONE", "ROOM", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.7, 0.5, 30, 1.0).loop(LP_BREATH).dry(0.7).A(ROOM, 0.8, 0.55, 0.5, 0.6).voices(4)
+   .filt(LP12, 9000).amp(1, 800, 1.0, 1200).fx(0, BIGHALL).fxg(0.3).glue(0.3, 0.2, 0.2)
+   .tone().r(M2, A_LVL, 0.4).space().r(M4, D_POS, 0.5)),
+P("LOOPS", "Vox Arp Comb", "A sung arpeggio in sixteenths, ringing a tuned comb",
+  "TONE", "COMB", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_VOX).dry(0.85).A(COMB, 0.55, 0.6, 0.5, 0.4).voices(4)
+   .filt(LP12, 10000).amp(1, 800, 1.0, 500).fx(0, DLY(0.75, 35, 5000, 0, 30, 70), 0.3).fx(1, PLATE, 0.5).fxg(0.25).glue(0.3)
+   .tone().r(M2, A_LVL, 0.5).space().r(M4, D_POS, 0.5)),
+P("LOOPS", "Ticking Wood Bars", "Uneven wood clicks keep their pitch and strike tuned bars at the note",
+  "TONE", "BARS", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.8, 0.5, 5, 1.0).loop(LP_WOOD, LD_FWD, SYNC, LEN_AUTO, SL8, false).dry(0.6).A(BODY, 0.55, 0.6, 0.0, 0.8).voices(4)
+   .filt(LP12, 9000).amp(1, 800, 1.0, 600).fx(0, PLATE).fxg(0.3).glue(0.6, 0.1, 0.0)
+   .tone().r(M2, A_LVL, 0.4).space().r(M4, D_POS, 0.5)),
+P("LOOPS", "Tape Speed Glass", "TAPE mode: higher notes play the glass loop faster, like a tape machine",
+  "TONE", "RING", "SPACE", "WOW", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_GLASS, LD_FWD, TAPE).dry(0.85).A(ROOM, 0.65, 0.6, 0.6, 0.5).voices(3)
+   .filt(LP12, 11000).amp(1, 800, 1.0, 500).fx(0, TAP(4, 30, 15, 10, 8000, -60), 0.6).fx(1, HALL, 0.5).fxg(0.25).glue(0.3)
+   .tone().r(M2, A_LVL, 0.4).space().r(M4, D_FX1MIX, 0.4)),
+P("LOOPS", "Half-time Keys", "The keys loop stretched over four bars: slow chords in the song's tempo",
+  "TONE", "STRING", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 20, 1.0).loop(LP_KEYS, LD_FWD, SYNC, LEN_4BAR).dry(0.8).A(STRING, 0.7, 0.55, 0.2, 0.45).voices(3)
+   .filt(LP12, 8000).amp(1, 800, 1.0, 900).fx(0, HALL).fxg(0.3).glue(0.3)
+   .tone().r(M2, A_LVL, 0.5).space().r(M4, D_POS, 0.5)),
+P("LOOPS", "Double-time Drums", "The drum loop squeezed into one bar, in time, through a tight room",
+  "TONE", "ROOM", "SPACE", "CRUSH", 48,
+  b.ex(LOOP, 0.6, 0.5, 5, 1.0).loop(LP_DRUMS, LD_FWD, SYNC, LEN_BAR, SL8, false).dry(0.9).A(ROOM, 0.4, 0.6, 0.3, 0.35).mono(0.0, false)
+   .mg(0, MG_CRUSH, { 0.4, 0.2, 0.1, 0.8 }, 0.0).filt(LP12, 14000).amp(1, 800, 1.0, 200).fx(0, PLATE, 0.4).fxg(0.15).glue(0.5, 0.3, 0.1)
+   .tone().r(M2, A_LVL, 0.5).space().r(M4, D_MG1MIX, 0.8)),
+
+// ============================================================== BACKWARDS (0.3): loops played backwards, ping-pong and in reversed pieces
+P("BACKWARDS", "Reverse Glass Arp", "The glass arpeggio played backwards, in time: every note swells in and cuts",
+  "TONE", "RING", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_GLASS, LD_REV).dry(0.85).A(ROOM, 0.7, 0.6, 0.6, 0.55).voices(4)
+   .filt(LP12, 12000).amp(1, 800, 1.0, 500).fx(0, HALL).fxg(0.22).glue(0.3, 0.1, 0.2)
+   .tone().r(M2, A_LVL, 0.4).space().r(M4, D_POS, 0.5)),
+P("BACKWARDS", "Backwards Choir", "Chopped choir reversed: breaths that suck in on every eighth",
+  "TONE", "SHIMMER", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_CHOIR, LD_REV).dry(0.85).A(ROOM, 0.72, 0.55, 0.5, 0.5).Bb(SHIMMER, 0.6, 0.6, 0.6, 0.25).voices(4)
+   .filt(LP12, 10000).amp(1, 800, 1.0, 600).fx(0, BIGHALL).fxg(0.25).glue(0.3)
+   .tone().r(M2, B_LVL, 0.5).space().r(M4, D_POS, 0.5)),
+P("BACKWARDS", "Reverse Bells", "Bells on every beat played backwards: long rises that stop on the beat",
+  "TONE", "METAL", "SPACE", "SCRUB", 72,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_BELLS, LD_REV).dry(0.8).A(BODY, 0.65, 0.65, 0.66, 0.4).voices(4)
+   .filt(LP12, 13000).amp(1, 800, 1.0, 800).fx(0, AIRY).fxg(0.25).glue(0.3, 0.0, 0.25)
+   .tone().r(M2, A_SHAPE, 0.4).space().r(M4, D_POS, 0.5)),
+P("BACKWARDS", "Backwards Drums", "The drum loop reversed and kept at its own pitch: hits that inhale",
+  "TONE", "TUNE", "SPACE", "TAPE", 48,
+  b.ex(LOOP, 0.6, 0.5, 5, 1.0).loop(LP_DRUMS, LD_REV, SYNC, LEN_AUTO, SL8, false).dry(0.9).A(COMB, 0.45, 0.6, 0.4, 0.35).mono(0.0, false)
+   .filt(LP12, 14000).amp(1, 800, 1.0, 300).fx(0, TAP(5, 15, 10, 10, 9000, -55), 0.7).fx(1, PLATE, 0.3).fxg(0.25).glue(0.45, 0.3, 0.1)
+   .tone().r(M2, A_LVL, 0.5).space().r(M4, D_FX1MIX, 0.4)),
+P("BACKWARDS", "Reverse Keys Tape", "Electric-piano chords backwards through worn tape",
+  "TONE", "STRING", "SPACE", "WEAR", 60,
+  b.ex(LOOP, 0.6, 0.5, 10, 1.0).loop(LP_KEYS, LD_REV).dry(0.85).A(STRING, 0.6, 0.55, 0.2, 0.4).voices(3)
+   .filt(LP12, 8000).amp(1, 800, 1.0, 700).fx(0, TAP(6, 40, 25, 20, 6500, -45), 0.8).fx(1, HALL, 0.5).fxg(0.3).glue(0.35)
+   .tone().r(M2, A_LVL, 0.5).space().r(M4, D_FX1MIX, 0.5)),
+P("BACKWARDS", "Ping-pong Rain", "Raindrops that play forwards, then backwards, in turn",
+  "TONE", "SPIRAL", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_RAIN, LD_PING).dry(0.8).A(SHIMMER, 0.65, 0.6, 0.7, 0.4).voices(4)
+   .filt(LP12, 14000).amp(1, 800, 1.0, 900).fx(0, AIRY).fxg(0.3).glue(0.3, 0.0, 0.25)
+   .tone().r(M2, A_SHAPE, 0.4).space().r(M4, D_POS, 0.5)),
+P("BACKWARDS", "Reverse Slice Arp", "The arpeggio in order, but every eighth played backwards",
+  "TONE", "RING", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_GLASS, LD_RSL, SYNC, LEN_AUTO, SL8).dry(0.85).A(ROOM, 0.65, 0.6, 0.6, 0.5).voices(4)
+   .filt(LP12, 12000).amp(1, 800, 1.0, 500).fx(0, PLATE).fxg(0.22).glue(0.3)
+   .tone().r(M2, A_LVL, 0.4).space().r(M4, D_POS, 0.5)),
+P("BACKWARDS", "Reversed Vox Echo", "The sung arpeggio backwards, then your playing reversed again a half note later",
+  "TONE", "REVERSER", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_VOX, LD_REV).dry(0.85).A(VOWEL, 0.55, 0.6, 0.4, 0.35).voices(4)
+   .mg(0, MG_REVERSER, { 0.5, 0.0, 0.4, 0.2 }, 0.4).filt(LP12, 10000).amp(1, 800, 1.0, 600).fx(0, HALL).fxg(0.25).glue(0.3)
+   .tone().r(M2, D_MG1MIX, 0.5).space().r(M4, D_POS, 0.5)),
+P("BACKWARDS", "Shuffled Drums", "The drum loop cut in sixteenths and put back in a new order every round",
+  "TONE", "TUNE", "SPACE", "CRUSH", 48,
+  b.ex(LOOP, 0.6, 0.5, 5, 1.0).loop(LP_DRUMS, LD_SHUF, SYNC, LEN_AUTO, SL16, false).dry(0.9).A(COMB, 0.4, 0.6, 0.3, 0.3).mono(0.0, false)
+   .mg(0, MG_CRUSH, { 0.45, 0.25, 0.15, 0.8 }, 0.0).filt(LP12, 14000).amp(1, 800, 1.0, 250).fx(0, PLATE, 0.3).fxg(0.15).glue(0.5, 0.3, 0.1)
+   .tone().r(M2, A_LVL, 0.5).space().r(M4, D_MG1MIX, 0.8)),
+P("BACKWARDS", "Shuffle Reverse Keys", "Keys in pieces, some backwards, in a changing order",
+  "TONE", "STRING", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_KEYS, LD_SHR, SYNC, LEN_AUTO, SL8).dry(0.85).A(STRING, 0.6, 0.55, 0.2, 0.4).voices(3)
+   .filt(LP12, 9000).amp(1, 800, 1.0, 600).fx(0, HALL).fxg(0.25).glue(0.3)
+   .tone().r(M2, A_LVL, 0.5).space().r(M4, D_POS, 0.5)),
+P("BACKWARDS", "Backwards Bass", "The walking bass played backwards: notes that swell into each step",
+  "TONE", "STRING", "SPACE", "DRIVE", 60,
+  b.ex(LOOP, 0.6, 0.5, 5, 1.0).loop(LP_BASS, LD_REV).dry(0.9).A(STRING, 0.5, 0.5, 0.1, 0.35).mono(0.0, false)
+   .filt(LP24, 5000, 0.2).drive(0.15).amp(1, 800, 1.0, 250).fx(0, PLATE, 0.4).fxg(0.12).glue(0.45, 0.4, 0.0)
+   .tone().r(M2, A_LVL, 0.5).space().r(M4, D_DRIVE, 0.6)),
+P("BACKWARDS", "Reverse Breath Swell", "Breathing chords backwards, and each note swells in over a half note",
+  "TONE", "SWELL", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.7, 0.5, 30, 1.0).loop(LP_BREATH, LD_REV).dry(0.75).A(ROOM, 0.8, 0.55, 0.5, 0.55).voices(4).swell(0.8, D2, false)
+   .filt(LP12, 9000).amp(1, 800, 1.0, 1200).fx(0, BIGHALL).fxg(0.3).glue(0.3, 0.2, 0.2)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, D_POS, 0.5)),
+P("BACKWARDS", "Your Loop Reversed", "Load your own loop (LOAD, or drop a file): it plays backwards in the song's tempo",
+  "TONE", "RING", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_USER, LD_REV, SYNC, LEN_AUTO, SL8, false).dry(0.9).A(ROOM, 0.6, 0.6, 0.6, 0.35).voices(4)
+   .filt(LP12, 14000).amp(1, 800, 1.0, 500).fx(0, PLATE).fxg(0.2).glue(0.3)
+   .tone().r(M2, A_LVL, 0.5).space().r(M4, D_POS, 0.5)),
+
+// ============================================================== MANGLE (0.3): effects that bend the sound itself
+P("MANGLE", "Barber Pole Bells", "Struck bells through a frequency shifter with feedback: they spiral down forever",
+  "TONE", "SPIRAL", "SPACE", "SHIFT", 72,
+  b.ex(MALLET, 0.85, 0.7, 10).A(BODY, 0.65, 0.65, 0.66).mg(0, MG_FREQSHIFT, { 0.44, 0.75, 0.6, 0.2 }, 0.6)
+   .filt(LP12, 12000).amp(1, 1000, 1.0, 2500).fx(0, HALL).fxg(0.25).glue(0.3, 0.1, 0.2)
+   .tone().r(M2, D_MG1MIX, 0.4).space().r(M4, D_MG1, 0.15)),
+P("MANGLE", "Shifted Glass Pad", "A glass wavetable, its left and right shifted a few hertz apart: a slow beating shimmer",
+  "TONE", "BEAT", "SPACE", "SHIFT", 60,
+  b.ex(WAVE, 0.7, 0.5, 200, 0.9).wave(W_GLASS, 0.4, 3, 0.2).dry(0.4).A(ROOM, 0.75, 0.6, 0.5, 0.6)
+   .mg(0, MG_FREQSHIFT, { 0.53, 0.15, 0.9, 0.3 }, 0.5).filt(LP12, 11000).amp(60, 1000, 1.0, 2500).fx(0, AIRY).fxg(0.3).glue(0.3)
+   .tone().r(M2, D_MG1, 0.08).space().r(M4, D_MG1MIX, 0.5)),
+P("MANGLE", "Tracked Ring Pluck", "A pluck ring-modulated by a tone that follows the note: metallic, but in key",
+  "TONE", "RATIO", "SPACE", "DRIVE", 60,
+  b.ex(PLUCK, 0.7, 0.45, 30).A(STRING, 0.6, 0.6, 0.05).mg(0, MG_RINGMOD, { 0.5, 1.0, 0.0, 0.2 }, 0.55)
+   .filt(LP12, 8000).amp(1, 900, 1.0, 1200).fx(0, PLATE).fxg(0.25).glue(0.6, 0.2, 0.0)
+   .tone().r(M2, D_MG1, 0.35).space().r(M4, D_MG1MIX, 0.4)),
+P("MANGLE", "Robot Choir", "A sung choir through a fixed ring modulator and a vowel",
+  "TONE", "ROBOT", "SPACE", "FREQ", 60,
+  b.ex(VOICE, 0.8, 0.5, 80, 0.9).voice(CHOIR, 0.3, 0.0, 1.0).dry(0.5).A(VOWEL, 0.55, 0.6, 0.4, 0.5)
+   .mg(0, MG_RINGMOD, { 0.45, 0.0, 0.3, 0.2 }, 0.6).filt(LP12, 9000).amp(10, 1000, 1.0, 1500).fx(0, HALL, 0.7).fxg(0.25).glue(0.3)
+   .tone().r(M2, D_MG1MIX, 0.4).space().r(M4, D_MG1, 0.3)),
+P("MANGLE", "Crushed Room", "A struck singing room reduced to a few bits and a low rate",
+  "TONE", "CRUSH", "SPACE", "BITS", 60,
+  b.ex(BURST, 0.8, 0.55, 30).A(ROOM, 0.68, 0.6, 0.65).Bb(STRING, 0.6, 0.55, 0.1, 0.45)
+   .mg(0, MG_CRUSH, { 0.6, 0.35, 0.2, 0.7 }, 0.7).filt(LP12, 12000).amp(1, 800, 1.0, 2000).fx(0, PLATE).fxg(0.2).glue(0.4, 0.3)
+   .tone().r(M2, D_MG1MIX, 0.3).space().r(M4, D_MG1, 0.35)),
+P("MANGLE", "Folded Bass", "A mono bass folded back on itself: harmonics that grow with the knob",
+  "TONE", "FOLD", "SPACE", "BIAS", 36,
+  b.ex(WAVE, 0.7, 0.5, 5, 0.9).wave(W_BASIC, 0.2, 1, 0.0).dry(0.7).A(STRING, 0.45, 0.5, 0.1, 0.4).mono(30.0)
+   .mg(0, MG_FOLD, { 0.35, 0.4, 0.5, 0.6 }, 0.8).sub(0.3).filt(LP24, 4000, 0.15, 0.3).menv(1, 300, 0.2, 300).amp(1, 600, 1.0, 200)
+   .fxg(0.0).glue(0.5, 0.4, 0.0)
+   .tone().r(M2, D_MG1, 0.5).space(0.2).r(M4, D_MG1MIX, 0.2)),
+P("MANGLE", "Spectral Freeze Pad", "A breathy room through a spectral smear. SPECTRAL past half way: the sound stops in time",
+  "TONE", "SMEAR", "SPACE", "FREEZE", 60,
+  b.ex(BREATH, 0.8, 0.45, 300, 0.9).A(ROOM, 0.82, 0.55, 0.5).Bb(STRING, 0.65, 0.5, 0.1, 0.4)
+   .mg(0, MG_SPECTRAL, { 0.0, 0.6, 0.5, 0.3 }, 0.7).filt(LP12, 8000).amp(5, 1000, 1.0, 3000).fx(0, BIGHALL).fxg(0.3).glue(0.3, 0.2, 0.2)
+   .tone().r(M2, D_MG1MIX, 0.3).space().r(M4, D_MG1, 1.0)),
+P("MANGLE", "Spectral Octave Choir", "A choir spectrally shifted up an octave: a glassy ghost above it",
+  "TONE", "GHOST", "SPACE", "FREEZE", 60,
+  b.ex(VOICE, 0.8, 0.5, 80, 0.9).voice(CHOIR, 0.3, 0.0, 1.0).dry(0.5).A(ROOM, 0.72, 0.55, 0.45, 0.6)
+   .mg(0, MG_SPECTRAL, { 0.0, 0.3, 1.0, 0.1 }, 0.4).filt(LP12, 9000).amp(10, 1000, 1.0, 2000).fx(0, HALL).fxg(0.3).glue(0.3)
+   .tone().r(M2, D_MG1MIX, 0.5).space().r(M4, D_MG1, 1.0)),
+P("MANGLE", "Deep Phaser Strings", "Bowed strings through a slow six-stage phaser with feedback",
+  "TONE", "DEPTH", "SPACE", "RATE", 55,
+  b.ex(BOW, 0.8, 0.45, 200, 0.85).A(STRING, 0.7, 0.5, 0.1).Bb(ROOM, 0.7, 0.5, 0.5, 0.4)
+   .mg(0, MG_PHASER, { 0.2, 0.8, 0.8, 0.45 }, 0.7).filt(LP12, 7000).amp(60, 1000, 1.0, 1500).fx(0, HALL).fxg(0.3).glue(0.35)
+   .tone().r(M2, D_MG1MIX, 0.3).space().r(M4, D_MG1, 0.4)),
+P("MANGLE", "Jet Drums", "The drum loop through a swept flanger with negative feedback",
+  "TONE", "JET", "SPACE", "RATE", 48,
+  b.ex(LOOP, 0.6, 0.5, 5, 1.0).loop(LP_DRUMS, LD_FWD, SYNC, LEN_AUTO, SL8, false).dry(0.9).A(COMB, 0.4, 0.6, 0.3, 0.3).mono(0.0, false)
+   .mg(0, MG_FLANGER, { 0.15, 0.8, 0.15, 0.4 }, 0.7).filt(LP12, 14000).amp(1, 800, 1.0, 250).fx(0, PLATE, 0.3).fxg(0.15).glue(0.5, 0.3, 0.1)
+   .tone().r(M2, D_MG1MIX, 0.3).space().r(M4, D_MG1, 0.4)),
+P("MANGLE", "Sliced Pad", "A held pad cut into sixteenths in time: repeats, reversed pieces and slips",
+  "TONE", "DRY", "SPACE", "SLICE", 60,
+  b.ex(BREATH, 0.8, 0.45, 300, 0.9).A(ROOM, 0.8, 0.55, 0.5).Bb(STRING, 0.65, 0.5, 0.1, 0.45)
+   .mg(0, MG_SLICER, { 0.75, 0.5, 0.5, 0.5 }, 1.0).filt(LP12, 9000).amp(5, 1000, 1.0, 2000).fx(0, PLATE).fxg(0.25).glue(0.35)
+   .tone().r(M2, D_MG1MIX, -0.7).space().r(M4, D_MG1, -0.25)),
+P("MANGLE", "Tape Halt Keys", "The keys loop slowing to a halt like a tape, every two bars",
+  "TONE", "STOP", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 10, 1.0).loop(LP_KEYS).dry(0.85).A(STRING, 0.6, 0.55, 0.2, 0.4).voices(3)
+   .mg(0, MG_TAPESTOP, { 0.0, 0.67, 0.5, 0.4 }, 1.0).filt(LP12, 9000).amp(1, 800, 1.0, 600).fx(0, HALL, 0.6).fxg(0.25).glue(0.3)
+   .tone().r(M2, D_MG1, 0.85).space().r(M4, D_POS, 0.5)),
+P("MANGLE", "Reverser Piano", "A piano-like string, and what you just played comes back reversed, in time, every half bar",
+  "TONE", "BACKWARDS", "SPACE", "LENGTH", 60,
+  b.ex(MALLET, 0.85, 0.5, 15).A(STRING, 0.62, 0.6, 0.15).Bb(BODY, 0.5, 0.55, 0.0, 0.35)
+   .mg(0, MG_REVERSER, { 0.5, 0.0, 0.4, 0.15 }, 0.55).filt(LP12, 7000).amp(1, 900, 1.0, 2000).fx(0, PLATE).fxg(0.2).glue(0.6, 0.2, 0.0)
+   .tone().r(M2, D_MG1MIX, 0.4).space().r(M4, D_MG1, 0.25)),
+P("MANGLE", "Reverser Octave Glass", "Glass partials, reversed an octave up a quarter note later",
+  "TONE", "BACKWARDS", "SPACE", "SPARKLE", 72,
+  b.ex(MALLET, 0.8, 0.85, 8).A(BODY, 0.65, 0.8, 1.0).Bb(SHIMMER, 0.6, 0.6, 0.6, 0.3)
+   .mg(0, MG_REVERSER, { 0.25, 0.5, 0.5, 0.25 }, 0.5).filt(LP12, 14000).amp(1, 1000, 1.0, 2500).fx(0, AIRY).fxg(0.3).glue(0.3, 0.0, 0.3)
+   .tone().r(M2, D_MG1MIX, 0.4).space().r(M4, B_LVL, 0.4)),
+P("MANGLE", "Mangle Chain", "Pulse chords crushed, swirled by a phaser and thrown back reversed",
+  "TONE", "CRUSH", "SPACE", "BACKWARDS", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_PULSE).dry(0.8).A(STRING, 0.6, 0.6, 0.2, 0.45).voices(4)
+   .mg(0, MG_CRUSH, { 0.45, 0.25, 0.2, 0.75 }, 0.5).mg(1, MG_PHASER, { 0.25, 0.7, 0.7, 0.5 }, 0.6).mg(2, MG_REVERSER, { 0.75, 0.0, 0.4, 0.2 }, 0.4)
+   .filt(LP12, 10000).amp(1, 800, 1.0, 500).fx(0, PLATE).fxg(0.22).glue(0.35)
+   .tone().r(M2, D_MG1MIX, 0.4).space().r(M4, D_MG3MIX, 0.5)),
+P("MANGLE", "Broken Radio", "A voice through a ring modulator, crushed and cut into pieces",
+  "TONE", "BREAK", "SPACE", "TUNE", 60,
+  b.ex(VOICE, 0.8, 0.5, 60, 0.9).voice(EEH, 0.3, 0.3, 0.6).dry(0.5).A(VOWEL, 0.5, 0.6, 0.5, 0.45)
+   .mg(0, MG_RINGMOD, { 0.6, 0.0, 0.5, 0.4 }, 0.4).mg(1, MG_CRUSH, { 0.65, 0.4, 0.3, 0.55 }, 0.7).mg(2, MG_SLICER, { 0.75, 0.35, 0.4, 0.6 }, 0.4)
+   .filt(BP, 1800, 0.3).amp(5, 1000, 1.0, 1200).fx(0, PLATE, 0.5).fxg(0.2).glue(0.4)
+   .tone(0.3).r(M2, D_MG3MIX, 0.6).r(M2, D_MG2MIX, 0.3).space().r(M4, D_MG1, 0.3)),
 };
 #undef P
 
@@ -761,18 +1014,23 @@ constexpr int kCount = (int) (sizeof kPresets / sizeof kPresets[0]);
 
 // level trims (dB) measured with tools: every preset's loudest 300 ms at macros 0 lands near -13 dBFS
 const double kFlTrim[] = {
-  2.45, 2.74, 4.00, 4.85, 3.26, 6.85, 2.60, 3.94, 2.08, 9.61,
-  4.14, 6.32, 4.43, 2.10, 7.24, 5.08, -1.07, 2.13, 1.89, 3.79,
-  0.39, 4.38, 7.35, 2.26, 4.78, -0.37, 3.84, -8.97, 2.92, 3.63,
-  2.91, 6.89, 0.93, 2.24, 2.63, -0.72, 2.28, 2.90, -1.30, 5.05,
-  -0.74, 2.19, 3.75, 2.49, 3.02, 1.58, -3.27, 4.18, 3.85, 6.73,
-  -0.92, 2.57, 4.59, 10.25, -1.93, 0.69, 6.41, 1.92, 2.92, 5.15,
-  2.79, 2.34, 4.85, 1.91, 1.43, 2.62, 6.88, 2.33, 3.41, 2.15,
-  1.83, 3.44, 12.09, 2.71, 1.92, 2.37, 1.55, 3.27, 5.34, 3.41,
-  0.97, 1.76, 4.56, 2.77, 1.97, 7.88, -4.66, 2.51, 5.40, 2.06,
-  5.87, -1.46, 4.40, 1.71, 5.64, -0.60, 5.16, 1.77, 4.03, 1.80,
-  8.05, 3.58, 2.18, 2.48, 6.17, -3.26, 3.56, 5.47, 3.26, 3.45,
-  0.96, 2.66, 3.32, -0.54, 2.37, 3.27, 1.50,
+  2.21, 2.74, 4.00, 4.85, 3.26, 5.85, 2.60, 5.44, 2.08, 9.61,
+  4.14, 6.42, 4.43, 2.10, 5.74, 5.08, 4.93, 2.13, 1.89, 3.79,
+  2.12, 4.04, 7.16, 2.26, 4.78, -0.37, 4.45, -7.76, 2.92, 3.63,
+  2.91, 6.01, 6.93, 2.24, 5.13, 5.28, 2.28, 8.90, 4.70, 4.47,
+  5.26, 2.19, 4.86, 4.30, 4.19, 4.51, 2.73, 4.18, 3.85, 6.44,
+  5.08, 2.50, 4.39, 9.89, 4.07, 0.69, 6.33, 1.92, 2.76, 5.15,
+  2.79, 2.34, 4.70, 1.91, 1.43, 2.46, 6.88, 2.33, 3.41, 2.15,
+  1.86, 3.44, 12.09, 2.71, 1.92, 5.06, 1.55, 3.27, 5.34, 3.41,
+  1.18, 1.76, 4.56, 2.77, 1.97, 7.88, 1.34, 2.51, 5.40, 2.06,
+  5.87, 4.54, 4.40, 7.71, 5.64, 5.40, 4.67, 1.77, 4.03, 1.80,
+  7.30, 4.08, 2.18, 2.44, 6.00, 2.74, 3.56, 5.39, 3.26, 3.45,
+  0.96, 2.66, 7.30, -0.54, 2.13, 3.27, 1.50, 4.80, 4.90, 7.62,
+  5.59, 5.46, 3.17, 6.16, 3.51, 5.06, 9.39, 7.78, 8.73, 4.47,
+  4.87, 7.69, 5.50, 6.28, 5.88, 6.66, 7.29, 5.73, 6.39, 7.60,
+  7.91, 6.96, 6.73, 8.66, 4.08, 6.55, 11.15, 7.98, 3.74, 2.45,
+  5.49, 5.00, 4.98, 3.54, 7.35, 3.33, 6.36, 7.61, 8.62, 9.72,
+  10.15,
 };
 const int kFlTrimCount = (int) (sizeof kFlTrim / sizeof kFlTrim[0]);
 
@@ -817,12 +1075,21 @@ void fl_random_params(fl_params* p, unsigned seed) {
   for (int sl = 0; sl < TC_SLOTS; ++sl) tc_default_slot(TC_T_OFF, &p->fx[sl]);
   for (auto& r : p->route) r = { 0, 0, 0.0 };
   B b(*p);
-  const int exs[] = { BURST, MALLET, PLUCK, BREATH, BOW, DUST, WAVE, VOICE, GRAINS };
-  const int ex = exs[pick(9)];
-  const bool held = ex == BREATH || ex == BOW || ex == DUST || ex == WAVE || ex == VOICE || ex == GRAINS;
+  const int exs[] = { BURST, MALLET, PLUCK, BREATH, BOW, DUST, WAVE, VOICE, GRAINS, LOOP, LOOP };
+  const int ex = exs[pick(11)];
+  const bool held = ex == BREATH || ex == BOW || ex == DUST || ex == WAVE || ex == VOICE || ex == GRAINS || ex == LOOP;
   b.ex(ex, 0.8, 0.35 + 0.5 * rnd(), held ? 80 + 200 * rnd() : 8 + 40 * rnd(), held ? 0.8 : 0.0).dens(0.2 + 0.5 * rnd());
   if (ex == WAVE) { const int w[] = { W_SUPER, W_HOLLOW, W_ORGAN, W_CHOIR, W_VOCAL, W_BASIC }; b.wave(w[pick(6)], rnd(), 1 + 2 * pick(3), 0.2 + 0.2 * rnd()).dry(0.3); }
   if (ex == VOICE || ex == GRAINS) b.voice(pick(FL_GS_USER), 0.2 + 0.3 * rnd(), ex == GRAINS ? 0.3 : 0.0, 1.0).dry(0.4);
+  if (ex == LOOP) {
+    const int lp = pick(FL_LOOP_BUILTIN);
+    const bool drums = lp == LP_DRUMS || lp == LP_DUST || lp == LP_WOOD;
+    const double d = rnd();
+    b.loop(lp, d < 0.35 ? LD_FWD : (d < 0.65 ? LD_REV : (d < 0.75 ? LD_PING : (d < 0.85 ? LD_RSL : (d < 0.93 ? LD_SHUF : LD_SHR)))), rnd() < 0.8 ? SYNC : TAPE,
+           LEN_AUTO, pick(2) ? SL8 : SL16, ! drums).dry(0.8).voices(4);
+    p->ex_decay_ms = 8.0;
+    p->ex_level = 0.6;
+  }
   const int engs[] = { ROOM, STRING, BODY, SHIMMER, CLOUD, VOWEL, COMB };
   b.A(engs[pick(7)], 0.5 + 0.35 * rnd(), 0.35 + 0.5 * rnd(), rnd());
   if (rnd() < 0.65) b.Bb(engs[pick(7)], 0.5 + 0.35 * rnd(), 0.35 + 0.5 * rnd(), rnd(), 0.35 + 0.3 * rnd(), rnd() < 0.25 ? 1 : 0);
@@ -832,6 +1099,13 @@ void fl_random_params(fl_params* p, unsigned seed) {
   b.filt(LP12, 6000 + 6000 * rnd()).amp(held ? 30 : 1, 1000, 1.0, 1500 + 2000 * rnd());
   if (rnd() < 0.5) b.fx(0, HALL, 0.8); else b.fx(0, AIRY, 0.8);
   b.fxg(0.2 + 0.15 * rnd()).glue(0.3);
+  // MANGLE, about every other time
+  if (rnd() < 0.5) {
+    const int t = 1 + pick(MG_COUNT - 1);
+    b.mg(0, t);
+    p->mg[0].mix *= 0.8;
+  }
+  if (ex == LOOP) b.A(p->eng[0].type, p->eng[0].decay, p->eng[0].tone, p->eng[0].shape, 0.45);
   b.tone().r(M2, A_SHAPE, 0.4).space().r(M4, rv < 0.3 ? D_SWELL : D_ECHO, 0.5);
   p->output_db = out; p->bpm = bpm;
   p->volume_db = 0.0;

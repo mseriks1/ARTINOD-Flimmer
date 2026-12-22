@@ -233,6 +233,51 @@ int main (int argc, char** argv)
         CHECK (rms (x, 2400, 30000) > 0.003, "and it plays");
     }
 
+    // ---- a FLIMMER 0.2 session (no LOOP or MANGLE settings) keeps its sound and gets the new parts at their defaults
+    {
+        FlimmerProcessor a;
+        a.setCurrentProgram (5);
+        setP (a, "fcut", 1234.f);
+        juce::MemoryBlock mb;
+        a.getStateInformation (mb);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+        xml->setAttribute ("stateVersion", 2);
+        for (auto& sp : fl::specs())
+            if (sp.version >= 3)
+                if (auto* prm = xml->getChildByAttribute ("id", sp.id)) xml->removeChildElement (prm, true);
+        juce::MemoryBlock old;
+        juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        FlimmerProcessor b;
+        setup (b, fs, 512, 2);
+        auto mangled = [] (FlimmerProcessor& q) { return param (q, fl::id::mgType (0)) + param (q, fl::id::mgType (1)) + param (q, fl::id::mgType (2)); };
+        b.setCurrentProgram (fl_preset_count() - 1);   // the last preset has MANGLE in all three places
+        CHECK (mangled (b) > 0.f, "the last preset uses MANGLE");
+        b.setStateInformation (old.getData(), (int) old.getSize());
+        CHECK (std::abs (param (b, "fcut") - 1234.f) < 1.f && mangled (b) == 0.f && param (b, fl::id::exloop) == 0.f,
+               "0.2 session: its own settings, MANGLE empty, loop at its default");
+    }
+
+    // ---- LOOP and MANGLE through the plugin: every LOOPS / BACKWARDS / MANGLE preset plays
+    {
+        fl_loops_wait();
+        FlimmerProcessor p;
+        setup (p, fs, 512, 2);
+        int bad = 0, n = 0;
+        for (int i = 0; i < fl_preset_count(); ++i)
+        {
+            const juce::String g (fl_preset_group (i));
+            if (g != "LOOPS" && g != "BACKWARDS" && g != "MANGLE") continue;
+            ++n;
+            p.setCurrentProgram (i);
+            FakeHead head;
+            auto x = play (p, head, { 60 }, 48000, 36000, 512);
+            if (! (rms (x, 4800, 36000) > 0.003)) { ++bad; std::printf ("  %s is quiet\n", fl_preset_name (i)); }
+        }
+        std::printf ("  %d loop / reverse / mangle presets, %d quiet\n", n, bad);
+        CHECK (n >= 40 && bad == 0, "loop, reverse and mangle presets play");
+        CHECK (fl::find ("exloop") != nullptr && fl::find ("exloop")->version == 3 && fl::find ("mg3p4") != nullptr && fl::find ("mgon") != nullptr, "0.3 parameters (version 3)");
+    }
+
     // ---- user presets: save, list, load back, delete
     {
         FlimmerProcessor p;
@@ -340,7 +385,7 @@ int main (int argc, char** argv)
                     png.writeImageToStream (img, os);
                 };
                 auto firstOf = [] (const char* g) { for (int i = 0; i < fl_preset_count(); ++i) if (juce::String (fl_preset_group (i)) == g) return i; return 0; };
-                for (int preset : { 0, firstOf ("ROOMS") + 8 })
+                for (int preset : { 0, firstOf ("ROOMS") + 8, firstOf ("BACKWARDS") })
                 {
                     p.setCurrentProgram (preset);
                     setP (p, fl::id::macro (1), 0.4f);
@@ -355,10 +400,13 @@ int main (int argc, char** argv)
                     shot ("flimmer-preset-" + juce::String (preset) + ".png");
                     p.keyboardState.allNotesOff (1);
                 }
-                e->showPage (1);
+                e->showPage (2);
                 p.setCurrentProgram (firstOf ("RHYTHM"));
                 shot ("flimmer-stutter.png");
-                e->showPage (2);
+                e->showPage (1);
+                p.setCurrentProgram (firstOf ("MANGLE"));
+                shot ("flimmer-mangle.png");
+                e->showPage (3);
                 p.setCurrentProgram (3);
                 shot ("flimmer-fx.png");
                 e->showPage (0);

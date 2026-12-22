@@ -2,16 +2,19 @@
 #include "flimmer.h"
 #include "stutter.h"
 #include "tonefall.h"
+#include "fl_loops.h"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <complex>
+#include <condition_variable>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <new>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -473,15 +476,42 @@ constexpr int kCloudGrains = 10;
 constexpr double kMinHz = 20.0;
 // level calibration (dB): measured so that every exciter into every engine lands near the same loudness (see tools/lab)
 double kCalibDb[FL_E_COUNT][FL_EX_COUNT] = {
-  { 26.4, 11.7, 35.1, 6.5, -9.3, 27.3, -14.9, -14.5, -7.5 },
-  { 36.8, 15.6, 41.9, 13.2, -7.3, 32.8, -13.4, -12.9, -4.2 },
-  { 35.1, 12.3, 53.0, 8.5, -8.4, 35.5, -18.3, -16.0, -11.0 },
-  { 34.0, 13.2, 39.4, 15.6, -9.2, 31.2, -14.4, -15.0, -5.3 },
-  { 85.9, 73.7, 107.8, 20.3, 8.6, 53.4, -7.2, -2.2, 1.5 },
-  { 97.8, 86.0, 110.0, 21.4, 4.6, 54.8, -7.8, -7.4, 2.4 },
-  { 13.1, 1.2, 23.8, -4.4, -22.4, 13.2, -20.1, -26.3, -19.0 },
-  { 38.1, 30.6, 54.2, 15.8, 4.0, 43.9, -5.8, -4.5, 0.8 }
+  { 26.4, 11.7, 35.1, 6.5, -9.3, 27.3, -14.9, -14.5, -7.5, -12.5 },
+  { 36.8, 15.6, 41.9, 13.2, -7.3, 32.8, -13.4, -12.9, -4.2, 1.2 },
+  { 35.1, 12.3, 53.0, 8.5, -8.4, 35.5, -18.3, -16.0, -11.0, -5.3 },
+  { 34.0, 13.2, 39.4, 15.6, -9.2, 31.2, -14.4, -15.0, -5.3, 1.7 },
+  { 85.9, 73.7, 107.8, 20.3, 8.6, 53.4, -7.2, -2.2, 1.5, 8.2 },
+  { 97.8, 86.0, 110.0, 21.4, 4.6, 54.8, -7.8, -7.4, 2.4, 5.2 },
+  { 13.1, 1.2, 23.8, -4.4, -22.4, 13.2, -20.1, -26.3, -19.0, -5.9 },
+  { 38.1, 30.6, 54.2, 15.8, 4.0, 43.9, -5.8, -4.5, 0.8, 6.2 }
 };
+
+// ------------------------------------------------------------------ the built-in loops
+// Made once per process at 48 kHz on a background thread (about a second of work), shared by every FLIMMER.
+constexpr double kLoopFs = 48000.0;
+struct LoopBank {
+  flloops::Loop loops[flloops::kCount];
+  std::atomic<bool> ready { false };
+  std::thread worker;
+  std::mutex m;
+  std::condition_variable cv;
+  ~LoopBank() { if (worker.joinable()) worker.join(); }
+};
+LoopBank& loopBank() {
+  static LoopBank bank;
+  static std::once_flag once;
+  std::call_once(once, [] {
+    bank.worker = std::thread([] {
+      Sample choir, aah;
+      makeBuiltin(choir, FL_GS_CHOIR, kLoopFs);
+      makeBuiltin(aah, FL_GS_AAH, kLoopFs);
+      for (int i = 0; i < flloops::kCount; ++i) flloops::make(i, kLoopFs, choir.x, choir.root, aah.x, aah.root, bank.loops[i]);
+      { std::lock_guard<std::mutex> lk(bank.m); bank.ready.store(true, std::memory_order_release); }
+      bank.cv.notify_all();
+    });
+  });
+  return bank;
+}
 
 // a ring buffer over memory owned by someone else; read(d) = d samples back (fractional, cubic)
 struct Ring {
@@ -694,6 +724,12 @@ struct fl_core {
     double srcPos = 0.0, nextGrain = 0.0, gRate = 1.0, gPeriodOut = 100.0, gPosMod = 0.0, gFormant = 1.0;
     bool gDone = false;
     double exLevel = 1.0, exColor = 0.5, exDry = 0.0, exSustain = 0.0;
+    // LOOP: a timeline (in loop samples, always counting up) mapped to a read position by the direction,
+    // read by two Hann grains (SYNC: at the note's pitch while the timeline keeps the tempo; TAPE: at the timeline's speed)
+    const float* lpL = nullptr; const float* lpR = nullptr; long lpN = 0;
+    double lpT = 0.0, lpSpeed = 1.0, lpRate = 1.0, lpSlice = 1.0, lpNextGrain = 0.0, lpGrainLen = 2400.0;
+    int lpDir = 0; unsigned lpSeed = 1u;
+    struct LoopGrain { bool on = false; double pos = 0.0, dir = 1.0, age = 0.0, len = 1.0; } lg[3];
     // engines
     Engine e[FL_ENGINES];
     // reverse
@@ -721,6 +757,8 @@ struct fl_core {
 
   st_core* st = nullptr;
   tc_core* tc = nullptr;
+  mg_core* mg = nullptr;
+  mg_slot mgSlots[MG_SLOTS] {};
   std::vector<float> busL, busR, stL, stR, fxL, fxR;
   double outGain = 1.0, outTarget = 1.0;
   double peak = 0.0;
@@ -861,6 +899,7 @@ struct fl_core {
     vo.srcPos = clampv(fin(P.ex_pos, 0.0), 0.0, 1.0) * (double) std::max<size_t>(1, s->x.size() - 1);
     vo.nextGrain = 0.0;
     vo.gDone = false;
+    if (P.ex_type == FL_EX_LOOP) loopStart(vo);
     // REVERSE
     vo.swellAmt = clampv(fin(P.rv_swell, 0.0), 0.0, 1.0);
     vo.swellLen = clampv(divSeconds(P.rv_swell_div), 0.03, 8.0);
@@ -1040,6 +1079,99 @@ struct fl_core {
     }
   }
 
+  // -------------------------------------------------- LOOP
+  // the audio the loop reads: false while the built-in loops are still being made
+  bool loopSource(const float*& L, const float*& R, long& n, double& srcFs, double& beats, double& root) {
+    int i = clampv(P.ex_loop, 0, FL_LOOP_COUNT - 1);
+    if (i == FL_LOOP_USER) {
+      if (userAudio && userAudio->x.size() >= 4096) {
+        L = R = userAudio->x.data(); n = (long) userAudio->x.size(); srcFs = fs;
+        root = userAudio->voiced ? userAudio->root : 60.0;
+        const double b = (double) n / fs * bpm() / 60.0;    // its length in beats at the song's tempo, to a power of two
+        beats = clampv(std::pow(2.0, std::round(std::log2(std::max(0.25, b)))), 0.25, 64.0);
+        return true;
+      }
+      i = 0;
+    }
+    LoopBank& lb = loopBank();
+    if (! lb.ready.load(std::memory_order_acquire)) return false;
+    const flloops::Loop& l = lb.loops[i];
+    L = l.L.data(); R = l.R.data(); n = (long) l.L.size(); srcFs = kLoopFs; beats = l.beats; root = l.root;
+    return n > 0;
+  }
+
+  static double loopLenBeats(int idx, double own) {
+    static const double b[FL_LOOP_LEN_COUNT] = { 0.0, 1.0, 2.0, 4.0, 8.0, 16.0 };
+    idx = clampv(idx, 0, FL_LOOP_LEN_COUNT - 1);
+    return idx == 0 ? own : b[idx];
+  }
+
+  void loopControl(Voice& vo, double basePitch) {
+    const float* L = nullptr; const float* R = nullptr; long n = 0; double srcFs = fs, beats = 8.0, root = 60.0;
+    if (! loopSource(L, R, n, srcFs, beats, root)) { vo.lpL = vo.lpR = nullptr; vo.lpN = 0; return; }
+    if (n != vo.lpN && vo.lpN > 0) vo.lpT = std::fmod(vo.lpT, (double) n);   // another loop: keep the place in the bar roughly
+    vo.lpL = L; vo.lpR = R; vo.lpN = n;
+    const double lenBeats = loopLenBeats(P.ex_loop_len, beats);
+    const double speed = (double) n / (lenBeats * 60.0 / bpm() * fs);         // loop samples per output sample, in tempo
+    const double ratio = P.ex_loop_key ? clampv(std::pow(2.0, (clampv(basePitch, 0.0, 140.0) - root) / 12.0), 1.0 / 16.0, 8.0) : 1.0;
+    const bool tape = P.ex_loop_mode == FL_LM_TAPE;
+    vo.lpSpeed = tape ? speed * ratio : speed;
+    vo.lpRate = tape ? vo.lpSpeed : ratio * srcFs / fs;
+    vo.lpGrainLen = (tape ? 0.012 : 0.045) * fs;
+    static const double sl[FL_LOOP_SLICE_COUNT] = { 0.25, 0.5, 1.0, 2.0 };
+    vo.lpSlice = std::max(64.0, (double) n * sl[clampv(P.ex_loop_slice, 0, FL_LOOP_SLICE_COUNT - 1)] / lenBeats);
+    vo.lpDir = clampv(P.ex_loop_dir, 0, FL_LD_COUNT - 1);
+    vo.lpSeed = 0x9e3779b9u * (unsigned) (clampv(P.ex_loop, 0, FL_LOOP_COUNT - 1) + 7);
+  }
+
+  // the note starts in step with the song (or at START when it is stopped)
+  void loopStart(Voice& vo) {
+    for (auto& g : vo.lg) g.on = false;
+    vo.lpNextGrain = 0.0;
+    loopControl(vo, vo.pitch);
+    if (vo.lpN <= 0) { vo.lpT = 0.0; return; }
+    const float* L; const float* R; long n; double srcFs, beats, root;
+    double lenBeats = 8.0;
+    if (loopSource(L, R, n, srcFs, beats, root)) lenBeats = loopLenBeats(P.ex_loop_len, beats);
+    const double start = clampv(fin(P.ex_pos, 0.0), 0.0, 1.0);
+    double frac = start;
+    if (hostSync()) frac += std::fmod(std::max(0.0, ppq), lenBeats) / lenBeats;
+    vo.lpT = (frac - std::floor(frac)) * (double) vo.lpN;
+  }
+
+  static unsigned hashU(unsigned x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
+
+  // timeline > where to read, and which way
+  void loopMap(const Voice& vo, double t, double& pos, double& dir) const {
+    const double N = (double) vo.lpN, S = vo.lpSlice;
+    switch (vo.lpDir) {
+      case FL_LD_REVERSE: pos = N - std::fmod(t, N); dir = -1.0; break;
+      case FL_LD_PINGPONG: {
+        const double m = std::fmod(t, 2.0 * N);
+        if (m < N) { pos = m; dir = 1.0; } else { pos = 2.0 * N - m; dir = -1.0; }
+        break;
+      }
+      case FL_LD_REV_SLICES: case FL_LD_SHUFFLE: case FL_LD_SHUFFLE_REV: {
+        const long nS = std::max(1L, (long) std::floor(N / S + 0.5));
+        const double k = std::floor(t / S), local = t - k * S;
+        const long kk = (long) std::fmod(k, (double) nS);
+        long src = kk;
+        bool rev = vo.lpDir == FL_LD_REV_SLICES;
+        if (vo.lpDir != FL_LD_REV_SLICES) {
+          // a new order every loop round, repeating every 4 rounds; the first slice of a round stays (the downbeat)
+          const unsigned round = (unsigned) ((long) std::floor(k / (double) nS) & 3);
+          const unsigned h = hashU(vo.lpSeed ^ (unsigned) kk * 0x632be5abu ^ round * 0x85157af5u);
+          src = kk == 0 ? 0 : (long) (h % (unsigned) nS);
+          if (vo.lpDir == FL_LD_SHUFFLE_REV) rev = (h >> 20) & 1u;
+        }
+        pos = (double) src * S + (rev ? S - local : local);
+        dir = rev ? -1.0 : 1.0;
+        break;
+      }
+      default: pos = std::fmod(t, N); dir = 1.0; break;
+    }
+  }
+
   void voiceControl(Voice& vo, double dt) {
     double d[FL_DST_COUNT];
     voiceMods(vo, d);
@@ -1080,6 +1212,10 @@ struct fl_core {
       const double pos = clampv(fin(P.ex_wave_pos, 0.0), 0.0, 1.0) * (FL_FRAMES - 1);
       vo.wf0 = std::min(FL_FRAMES - 2, (int) pos);
       vo.wfr = pos - vo.wf0;
+    }
+    if (P.ex_type == FL_EX_LOOP) {
+      vo.gPosMod = d[FL_DST_EX_POS];
+      loopControl(vo, basePitch);
     }
     if (P.ex_type == FL_EX_VOICE || P.ex_type == FL_EX_GRAINS) {
       vo.gPosMod = d[FL_DST_EX_POS];
@@ -1255,10 +1391,45 @@ struct fl_core {
         }
         break;
       }
+      case FL_EX_LOOP: {
+        if (vo.lpL && vo.lpN > 1024) {
+          const double N = (double) vo.lpN;
+          vo.lpNextGrain -= 1.0;
+          if (vo.lpNextGrain <= 0.0) {
+            for (auto& g : vo.lg) if (! g.on) {
+              double pos, dir;
+              loopMap(vo, vo.lpT, pos, dir);
+              g.on = true; g.pos = pos + vo.gPosMod * N; g.dir = dir; g.age = 0.0; g.len = std::max(16.0, vo.lpGrainLen);
+              break;
+            }
+            vo.lpNextGrain += std::max(8.0, vo.lpGrainLen * 0.5);
+          }
+          double gl = 0.0, gr = 0.0;
+          for (auto& g : vo.lg) {
+            if (! g.on) continue;
+            const double w = 0.5 - 0.5 * std::cos(kTwoPi * g.age / g.len);
+            double p = g.pos + g.dir * vo.lpRate * g.age;
+            p -= std::floor(p / N) * N;
+            long ip = (long) p; const double fr = p - (double) ip;
+            if (ip >= vo.lpN) ip = 0;
+            const long i2 = ip + 1 < vo.lpN ? ip + 1 : 0;
+            gl += (vo.lpL[ip] + (vo.lpL[i2] - vo.lpL[ip]) * fr) * w;
+            gr += (vo.lpR[ip] + (vo.lpR[i2] - vo.lpR[ip]) * fr) * w;
+            g.age += 1.0;
+            if (g.age >= g.len) g.on = false;
+          }
+          vo.lpT += vo.lpSpeed;
+          if (vo.lpT > 1e12) vo.lpT = std::fmod(vo.lpT, 4.0 * N);
+          gl *= vo.holdEnv; gr *= vo.holdEnv;
+          x = (gl + gr) * 0.5;
+          dl += gl; dr += gr;
+        }
+        break;
+      }
       default: break;
     }
     // COLOR: a one-pole low-pass (dark > bright), and no DC
-    if (ty != FL_EX_WAVE && ty != FL_EX_VOICE && ty != FL_EX_GRAINS) {
+    if (ty != FL_EX_WAVE && ty != FL_EX_VOICE && ty != FL_EX_GRAINS && ty != FL_EX_LOOP) {
       vo.exLp += vo.exA * (x - vo.exLp);
       x = vo.exLp * (0.6 + 0.8 * (1.0 - vo.exColor));
       dl += x; dr += x;
@@ -1517,7 +1688,9 @@ struct fl_core {
         break;
       }
     }
-    if (sn > 0) exPlayPos = clampv(vo.srcPos / (double) sn, 0.0, 1.0);
+    if (P.ex_type == FL_EX_LOOP) {
+      if (vo.lpN > 0) { double pos, dir; loopMap(vo, vo.lpT, pos, dir); exPlayPos = clampv(pos / (double) vo.lpN, 0.0, 1.0); }
+    } else if (sn > 0) exPlayPos = clampv(vo.srcPos / (double) sn, 0.0, 1.0);
     for (auto& ch : vo.f) for (auto& q : ch) { if (! std::isfinite(q.ic1) || ! std::isfinite(q.ic2)) q.clear(); }
     for (auto& e : vo.e) {
       bool bad = false;
@@ -1615,6 +1788,15 @@ struct fl_core {
       updateGlobal(m);
       for (auto& vo : v) if (vo.active) renderVoice(vo, L, R, m);
       setFx();
+      // MANGLE
+      if (P.mg_on) {
+        for (int s = 0; s < MG_SLOTS; ++s) {
+          mgSlots[s] = P.mg[s];
+          mgSlots[s].p[0] = clampv(fin(P.mg[s].p[0], 0.0) + globalDst[FL_DST_MG1_P1 + s * 2], 0.0, 1.0);
+          mgSlots[s].mix = clampv(fin(P.mg[s].mix, 1.0) + globalDst[FL_DST_MG1_MIX + s * 2], 0.0, 1.0);
+        }
+      } else for (auto& s : mgSlots) s.on = 0;
+      mg_process(mg, mgSlots, bpm(), hostSync() ? ppq : freeBeat, midiHz(lastPitch >= 0 ? lastPitch : 60.0), L, R, m);
       const float* in[2] = { L, R };
       float* so[2] = { stL.data(), stR.data() };
       st_process(st, in, so, m);
@@ -1662,7 +1844,11 @@ struct fl_core {
 
 // ------------------------------------------------------------------ names
 namespace {
-const char* const kExNames[FL_EX_COUNT] = { "Burst", "Mallet", "Pluck", "Breath", "Bow", "Dust", "Wave", "Voice", "Grains" };
+const char* const kExNames[FL_EX_COUNT] = { "Burst", "Mallet", "Pluck", "Breath", "Bow", "Dust", "Wave", "Voice", "Grains", "Loop" };
+const char* const kLoopDirNames[FL_LD_COUNT] = { "Forward", "Reverse", "Ping-pong", "Reverse slices", "Shuffle", "Shuffle + rev" };
+const char* const kLoopModeNames[FL_LM_COUNT] = { "Sync", "Tape" };
+const char* const kLoopLenNames[FL_LOOP_LEN_COUNT] = { "Auto", "1 beat", "2 beats", "1 bar", "2 bars", "4 bars" };
+const char* const kLoopSliceNames[FL_LOOP_SLICE_COUNT] = { "1/16", "1/8", "1/4", "1/2" };
 const char* const kEngNames[FL_E_COUNT] = { "Off", "Room", "String", "Body", "Shimmer", "Cloud", "Vowel", "Comb" };
 const char* const kEngShape[FL_E_COUNT] = { "-", "Tuned", "Stiff", "Material", "Interval", "Size", "Vowel", "Hollow" };
 const char* const kWaveNames[FL_W_COUNT] = { "Basic", "Pulse", "Super", "Vocal", "Choir", "Glass", "Organ", "FM", "Sync", "Hollow", "Digital", "Bell" };
@@ -1678,7 +1864,7 @@ const char* const kDstNames[FL_DST_COUNT] = { "-",
   "LFO 1 rate", "LFO 2 rate",
   "Stutter mix", "Space mix", "Space feedback",
   "Space 1 knob 1", "Space 1 mix", "Space 2 knob 1", "Space 2 mix", "Space 3 knob 1", "Space 3 mix", "Space 4 knob 1", "Space 4 mix",
-  "Glue" };
+  "Glue", "Mangle 1 knob 1", "Mangle 1 mix", "Mangle 2 knob 1", "Mangle 2 mix", "Mangle 3 knob 1", "Mangle 3 mix" };
 const char* const kGsNames[FL_GS_COUNT] = { "Aah (built-in)", "Ooh (built-in)", "Eeh (built-in)", "Choir (built-in)", "Whisper (built-in)",
                                             "Glass (built-in)", "Your sample" };
 const char* const kPlayNames[FL_PLAY_COUNT] = { "Poly", "Mono", "Legato" };
@@ -1687,6 +1873,17 @@ const char* const kRevPitch[FL_RP_COUNT] = { "Same pitch", "Octave up", "Octave 
 
 extern "C" {
 
+const char* fl_loop_name(int i) { return clampv(i, 0, FL_LOOP_COUNT - 1) == FL_LOOP_USER ? "Your sample" : flloops::name(clampv(i, 0, FL_LOOP_BUILTIN - 1)); }
+const char* fl_loop_dir_name(int d) { return kLoopDirNames[clampv(d, 0, FL_LD_COUNT - 1)]; }
+const char* fl_loop_mode_name(int m) { return kLoopModeNames[clampv(m, 0, FL_LM_COUNT - 1)]; }
+const char* fl_loop_len_name(int i) { return kLoopLenNames[clampv(i, 0, FL_LOOP_LEN_COUNT - 1)]; }
+const char* fl_loop_slice_name(int i) { return kLoopSliceNames[clampv(i, 0, FL_LOOP_SLICE_COUNT - 1)]; }
+int fl_loops_ready(void) { return loopBank().ready.load(std::memory_order_acquire) ? 1 : 0; }
+void fl_loops_wait(void) {
+  LoopBank& lb = loopBank();
+  std::unique_lock<std::mutex> lk(lb.m);
+  lb.cv.wait(lk, [&] { return lb.ready.load(std::memory_order_acquire); });
+}
 const char* fl_exciter_name(int t) { return kExNames[clampv(t, 0, FL_EX_COUNT - 1)]; }
 const char* fl_engine_name(int t) { return kEngNames[clampv(t, 0, FL_E_COUNT - 1)]; }
 const char* fl_engine_shape_name(int t) { return kEngShape[clampv(t, 0, FL_E_COUNT - 1)]; }
@@ -1704,6 +1901,7 @@ void fl_default_params(fl_params* p) {
   p->ex_type = FL_EX_BURST; p->ex_level = 0.8; p->ex_color = 0.6; p->ex_decay_ms = 25.0; p->ex_sustain = 0.0; p->ex_density = 0.3;
   p->ex_dry = 0.0; p->ex_wave = FL_W_SUPERSAW; p->ex_wave_pos = 0.0; p->ex_unison = 3; p->ex_detune = 0.25;
   p->ex_source = FL_GS_AAH; p->ex_pos = 0.3; p->ex_speed = 0.0; p->ex_formant = 1.0;
+  p->ex_loop = 0; p->ex_loop_dir = FL_LD_FORWARD; p->ex_loop_mode = FL_LM_SYNC; p->ex_loop_len = 0; p->ex_loop_slice = 1; p->ex_loop_key = 1;
   p->eng[0] = { FL_E_STRING, 0, 0.0, 0.0, 0.8, 0.55, 0.55, 0.1, 0.35 };
   p->eng[1] = { FL_E_OFF, 0, 0.0, 0.0, 0.6, 0.6, 0.5, 0.5, 0.5 };
   p->eng_route = FL_ER_PARALLEL; p->b_feed = 0.3;
@@ -1725,6 +1923,8 @@ void fl_default_params(fl_params* p) {
   tc_default_slot(TC_T_REVERB, &p->fx[0]);
   p->fx_routing = TC_ROUTE_SERIAL; p->fx_mix = 0.3; p->fx_feedback = 0.0; p->fx_width = 0.6; p->fx_lowcut = 60.0; p->fx_highcut = 16000.0;
   p->fx_freeze = 0; p->fx_on = 1;
+  for (int s = 0; s < MG_SLOTS; ++s) mg_default_slot(MG_OFF, &p->mg[s]);
+  p->mg_on = 1;
   p->glue = 0.3; p->body = 0.2; p->air = 0.1; p->width = 0.55;
   p->output_db = 0.0; p->volume_db = 0.0; p->bpm = 120.0;
 }
@@ -1737,6 +1937,7 @@ fl_core* fl_create(double sample_rate, int max_block) {
     c->fs = sample_rate;
     c->maxBlock = std::max(64, max_block);
     c->bank = &waveBank();
+    loopBank();   // starts making the built-in loops (once per process)
     for (int i = 0; i < FL_GS_USER; ++i) makeBuiltin(c->builtin[i], i, sample_rate);
     for (auto* b : { &c->busL, &c->busR, &c->stL, &c->stR, &c->fxL, &c->fxR }) b->assign(64, 0.f);
     // engine memory: the largest layout (Cloud: a string + 0.6 s stereo; Shimmer: a string + 0.32 s loop + 0.12 s shifter)
@@ -1759,7 +1960,8 @@ fl_core* fl_create(double sample_rate, int max_block) {
     }
     c->st = st_create(sample_rate, 2);
     c->tc = tc_create(sample_rate, 64, 2);
-    if (! c->st || ! c->tc) { fl_destroy(c); return nullptr; }
+    c->mg = mg_create(sample_rate, 64);
+    if (! c->st || ! c->tc || ! c->mg) { fl_destroy(c); return nullptr; }
   } catch (...) { fl_destroy(c); return nullptr; }
   fl_default_params(&c->P);
   for (int i = 0; i < FL_MAX_VOICES; ++i) { c->v[i].noise = 0x9e3779b9u * (unsigned) (i + 1); }
@@ -1772,6 +1974,7 @@ void fl_destroy(fl_core* c) {
   if (! c) return;
   if (c->st) st_destroy(c->st);
   if (c->tc) tc_destroy(c->tc);
+  if (c->mg) mg_destroy(c->mg);
   Sample* p = c->pending.exchange(nullptr);
   if (p == c->userLatest) c->userLatest = nullptr;
   delete p;
@@ -1794,7 +1997,9 @@ void fl_reset(fl_core* c) {
   for (auto* q : { &c->lowShelf, &c->highShelf }) for (int ch = 0; ch < 2; ++ch) q->z1[ch] = q->z2[ch] = 0.0;
   st_reset(c->st);
   tc_reset(c->tc);
-  c->outGain = c->outTarget;
+  mg_reset(c->mg);
+  c->outTarget = dbGain(clampv(fin(c->P.output_db, 0.0), -24.0, 12.0) + clampv(fin(c->P.volume_db, 0.0), -24.0, 18.0));
+  c->outGain = c->outTarget;   // a reset starts at the level of the parameters set now
 }
 
 void fl_set_params(fl_core* c, const fl_params* p) { if (c && p) c->P = *p; }
@@ -1928,6 +2133,28 @@ int fl_sample_overview(const fl_core* c, int source, float* mins, float* maxs, i
     const size_t a = n * (size_t) i / (size_t) npts, b = std::max(a + 1, n * (size_t) (i + 1) / (size_t) npts);
     float lo = 0.f, hi = 0.f;
     for (size_t j = a; j < b && j < n; ++j) { lo = std::min(lo, s->x[j]); hi = std::max(hi, s->x[j]); }
+    mins[i] = lo; maxs[i] = hi;
+  }
+  return 1;
+}
+
+int fl_loop_overview(const fl_core* c, int loop, float* mins, float* maxs, int npts) {
+  if (! mins || ! maxs || npts <= 0) return 0;
+  loop = clampv(loop, 0, FL_LOOP_COUNT - 1);
+  const float* L = nullptr; const float* R = nullptr; size_t n = 0;
+  if (loop == FL_LOOP_USER) {
+    if (! c || ! c->userLatest || c->userLatest->x.size() < 4096) return 0;
+    L = R = c->userLatest->x.data(); n = c->userLatest->x.size();
+  } else {
+    LoopBank& lb = loopBank();
+    if (! lb.ready.load(std::memory_order_acquire)) return 0;
+    L = lb.loops[loop].L.data(); R = lb.loops[loop].R.data(); n = lb.loops[loop].L.size();
+  }
+  if (n == 0) return 0;
+  for (int i = 0; i < npts; ++i) {
+    const size_t a = n * (size_t) i / (size_t) npts, b = std::max(a + 1, n * (size_t) (i + 1) / (size_t) npts);
+    float lo = 0.f, hi = 0.f;
+    for (size_t j = a; j < b && j < n; ++j) { const float x = 0.5f * (L[j] + R[j]); lo = std::min(lo, x); hi = std::max(hi, x); }
     mins[i] = lo; maxs[i] = hi;
   }
   return 1;

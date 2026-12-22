@@ -199,6 +199,37 @@ std::vector<Spec> build()
     B.f (id::volume, "Preset Level", -24.f, 18.f, G_(p.volume_db), S_(p.volume_db, x), [] (float v) { return juce::String (v, 1) + " dB"; }).step = 0.1f;
     B.f (id::output, "Output", -24.f, 12.f, G_(p.output_db), S_(p.output_db, x), [] (float v) { return juce::String (v, 1) + " dB"; }).step = 0.1f;
     B.f (id::bpm, "BPM (no host tempo)", 40.f, 240.f, G_(p.bpm), S_(p.bpm, x), [] (float v) { return juce::String (v, 1); }).step = 0.1f;
+
+    // ---- 0.3.0 (ParameterID version 3), appended
+    const size_t v3 = B.v.size();
+    {
+        juce::StringArray loops, dirs, modes, lens, slices, mgTypes;
+        for (int i = 0; i < FL_LOOP_COUNT; ++i) loops.add (fl_loop_name (i));
+        for (int i = 0; i < FL_LD_COUNT; ++i) dirs.add (fl_loop_dir_name (i));
+        for (int i = 0; i < FL_LM_COUNT; ++i) modes.add (fl_loop_mode_name (i));
+        for (int i = 0; i < FL_LOOP_LEN_COUNT; ++i) lens.add (fl_loop_len_name (i));
+        for (int i = 0; i < FL_LOOP_SLICE_COUNT; ++i) slices.add (fl_loop_slice_name (i));
+        for (int i = 0; i < MG_COUNT; ++i) mgTypes.add (mg_type_name (i));
+        // LOOP exciter
+        B.c (id::exloop, "Loop", loops, G_(p.ex_loop), S_(p.ex_loop, I_(x)));
+        B.c ("exldir", "Loop Direction", dirs, G_(p.ex_loop_dir), S_(p.ex_loop_dir, I_(x)));
+        B.c ("exlmode", "Loop Mode", modes, G_(p.ex_loop_mode), S_(p.ex_loop_mode, I_(x)));
+        B.c ("exllen", "Loop Length", lens, G_(p.ex_loop_len), S_(p.ex_loop_len, I_(x)));
+        B.c ("exlslice", "Loop Slice", slices, G_(p.ex_loop_slice), S_(p.ex_loop_slice, I_(x)));
+        B.b ("exlkey", "Loop Follows Key", G_(p.ex_loop_key), S_(p.ex_loop_key, x > 0.5 ? 1 : 0));
+        // MANGLE
+        for (int k = 0; k < MG_SLOTS; ++k)
+        {
+            const juce::String n = "Mangle " + juce::String (k + 1) + " ";
+            B.c (id::mgType (k), n + "Type", mgTypes, G_(p.mg[k].type), S_(p.mg[k].type, I_(x)));
+            B.b (id::mgOn (k), n + "On", G_(p.mg[k].on), S_(p.mg[k].on, x > 0.5 ? 1 : 0));
+            B.f (id::mgMix (k), n + "Mix", 0.f, 1.f, G_(p.mg[k].mix), S_(p.mg[k].mix, x), pct);
+            for (int j = 0; j < MG_PARAMS; ++j)
+                B.f (id::mgP (k, j), n + "Knob " + juce::String (j + 1), 0.f, 1.f, G_(p.mg[k].p[j]), S_(p.mg[k].p[j], x), pct);
+        }
+        B.b ("mgon", "Mangle On", G_(p.mg_on), S_(p.mg_on, x > 0.5 ? 1 : 0));
+    }
+    for (size_t i = v3; i < B.v.size(); ++i) B.v[i].version = 3;
     return B.v;
 }
 }

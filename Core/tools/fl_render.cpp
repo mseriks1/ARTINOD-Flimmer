@@ -103,6 +103,7 @@ int main(int argc, char** argv) {
   int sr = 48000;
   if (! std::strcmp(argv[1], "--measure")) {
     fl_core* c = fl_create(sr, 512);
+    fl_loops_wait();
     for (int i = 0; i < fl_preset_count(); ++i) {
       const int n = fl_preset_test_note(i);
       fl_params p; fl_default_params(&p); fl_preset_params(i, &p);
@@ -132,6 +133,7 @@ int main(int argc, char** argv) {
     else if (a == "--rate") sr = std::atoi(argv[i + 1]);
   }
   fl_core* c = fl_create(sr, 512);
+  fl_loops_wait();
   if (sample) {
     std::vector<float> m; double ssr = 48000;
     if (! readWav(sample, m, ssr) || ! fl_load_sample(c, m.data(), (long) m.size(), ssr)) { std::printf("could not load %s\n", sample); return 1; }

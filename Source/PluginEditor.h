@@ -90,6 +90,12 @@ private:
     Knob k[6];        // LEVEL COLOR LENGTH SUSTAIN DENSITY DRY
     Knob wk[3];       // Wave: POSITION UNISON DETUNE
     Knob sk[3];       // Voice / Grains: POSITION SPEED FORMANT
+    Combo loop, ldir, lmode, llen, lslice;   // Loop
+    Toggle lkey { "KEY" };
+    juce::Slider lstart { juce::Slider::LinearBar, juce::Slider::TextBoxLeft };
+    std::unique_ptr<SliderAtt> lstartAtt;
+    int shownLoop = -1, shownDir = -1, shownSlice = -1, shownLen = -1;
+    bool loopsReady = false;
     juce::Label info;
     juce::Rectangle<int> view;
     float shape[128] {};
@@ -255,6 +261,44 @@ private:
     Knob mix, fb, width, low, high;
 };
 
+// MANGLE page: three effects that bend the sound itself (after the voices, before STUTTER and SPACE)
+class MangleSlot : public Section
+{
+public:
+    MangleSlot (FlimmerProcessor&, int slot);
+    void resized() override;
+    void paint (juce::Graphics&) override;
+    void refresh();
+
+private:
+    FlimmerProcessor& proc;
+    const int slot;
+    int shownType = -1;
+    bool updating = false;
+    juce::ComboBox type;
+    Toggle on { "ON" };
+    juce::TextButton left { "<" }, right { ">" };
+    Knob k[MG_PARAMS];
+    juce::Label help;
+    juce::Slider mix { juce::Slider::LinearBar, juce::Slider::NoTextBox };
+    std::unique_ptr<SliderAtt> mixAtt;
+};
+
+class ManglePage : public juce::Component
+{
+public:
+    explicit ManglePage (FlimmerProcessor&);
+    void resized() override;
+    void refresh();
+
+private:
+    FlimmerProcessor& proc;
+    std::unique_ptr<MangleSlot> slots[MG_SLOTS];
+    Section global { "MANGLE  (bends the sound itself, before STUTTER and SPACE)", flc::accent.withAlpha (0.4f) };
+    Toggle on { "MANGLE ON" };
+    juce::Label info;
+};
+
 // the preset browser: click a group, then click a preset: it loads at once. USER holds your own presets.
 class PresetBrowser : public juce::Component
 {
@@ -335,11 +379,12 @@ private:
     Knob macros[FL_MACROS];
     juce::Label macroNames[FL_MACROS];
 
-    juce::TextButton tabs[3];
+    juce::TextButton tabs[4];
     int page = 0;
     ModPage modPage;
     StutterPage stutterPage;
     FxPage fxPage;
+    ManglePage manglePage;
     juce::MidiKeyboardComponent keyboard;
     PresetBrowser browser;
 

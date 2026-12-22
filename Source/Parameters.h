@@ -6,7 +6,8 @@
 
 // Every parameter is described once here: its id, name, range, display and where it lives in fl_params.
 // Parameter ids are part of the saved state and of host automation: never rename, remove or reorder them.
-// FLIMMER 0.2.0 starts a new layout (ParameterID version 2: the 0.1 sound engine is gone). New parameters are appended last with a higher version.
+// FLIMMER 0.2.0 starts a new layout (ParameterID version 2: the 0.1 sound engine is gone). New parameters are appended last with a higher version
+// (0.3.0: LOOP and MANGLE, version 3).
 namespace fl
 {
 enum class Kind { Float, Choice, Bool, Int };
@@ -43,6 +44,11 @@ namespace id
     inline juce::String fxOn (int s) { return "fx" + juce::String (s + 1) + "on"; }
     inline juce::String fxMix (int s) { return "fx" + juce::String (s + 1) + "mix"; }
     inline juce::String fxP (int s, int j) { return "fx" + juce::String (s + 1) + "p" + juce::String (j + 1); }
+    inline constexpr const char* exloop = "exloop";
+    inline juce::String mgType (int s) { return "mg" + juce::String (s + 1) + "type"; }
+    inline juce::String mgOn (int s) { return "mg" + juce::String (s + 1) + "on"; }
+    inline juce::String mgMix (int s) { return "mg" + juce::String (s + 1) + "mix"; }
+    inline juce::String mgP (int s, int j) { return "mg" + juce::String (s + 1) + "p" + juce::String (j + 1); }
     inline constexpr const char* output = "output";
     inline constexpr const char* volume = "volume";
     inline constexpr const char* bpm = "bpm";

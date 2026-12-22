@@ -1,6 +1,6 @@
 """Single source of truth for the FLIMMER plugin identity (read by all tools)."""
-VERSION = '0.2.0'
-VERSIONS = {'0.2.0', '0.2.0.0'}
+VERSION = '0.3.0'
+VERSIONS = {'0.3.0', '0.3.0.0'}
 _maj, _min, _pat = (int(x) for x in VERSION.split('.'))
 AU_VERSION = (_maj << 16) + (_min << 8) + _pat        # same formula as JUCE (0.5.0 -> 0x500)
 BUNDLE_ID = 'no.artinod.flimmer'

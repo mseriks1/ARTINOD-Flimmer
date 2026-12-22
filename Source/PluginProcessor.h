@@ -48,6 +48,8 @@ public:
     juce::String fxParamText (int slot, int j, float norm) const;
     void changeFxType (int slot, int type);        // a new type starts from that type's defaults
     void swapFx (int a, int b);
+    void changeMangleType (int slot, int type);    // a new MANGLE type starts from its defaults
+    void swapMangle (int a, int b);
 
     // the VOICE sample
     bool loadSampleFile (const juce::File&);       // wav, aiff, flac, ogg (and mp3/m4a where the system can read them)
@@ -55,6 +57,7 @@ public:
     void clearSample();
     juce::String sampleName() const;
     // a min/max outline of the sound VOICE plays (built-in or yours) for drawing; returns false if there is none
+    bool loopOverview (int loop, std::vector<float>& mins, std::vector<float>& maxs, int points) const;
     bool sampleOverview (int source, std::vector<float>& mins, std::vector<float>& maxs, int points) const;
     int sampleSerial() const { return sampleChanges.load(); }
 
@@ -73,7 +76,7 @@ public:
     int presetSerial() const { return presetChanges.load(); }
 
     juce::AudioProcessorValueTreeState apvts;
-    static constexpr int stateVersion = 2;   // 2 = FLIMMER 0.2 (the new engine)
+    static constexpr int stateVersion = 3;   // 2 = FLIMMER 0.2 (the new engine), 3 = 0.3 (LOOP and MANGLE)
 
 private:
     fl_core* core = nullptr;

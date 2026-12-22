@@ -1,12 +1,14 @@
-# FLIMMER 0.2.0 (ARTINOD)
+# FLIMMER 0.3.0 (ARTINOD)
 
 A creative FX synth: **effects that play notes**, not a synth with effects on it. Every note starts as a short excitation
-(a noise burst, a hammer, a pluck, breath, a bow, crackles, a wavetable or a sung voice) that plays two tuned **engines**:
+(a noise burst, a hammer, a pluck, breath, a bow, crackles, a wavetable, a sung voice or an **audio loop**) that plays two tuned **engines**:
 a singing room, a string, a bar/bell/plate body, a shimmer spiral, a grain cloud, a vowel comb or a metallic comb.
 The engines ring at the note's pitch, so a reverb, a resonator or a shimmer becomes the instrument. Every note can swell in
-**backwards** and play itself backwards after it (**REVERSE**), then the **STUTTER** repeat engine, the **SPACE** effects
-(the TAILCRAFT chain) and **GLUE** (compression, saturation, body, air, width) shape the whole sound.
-117 factory presets in 11 groups (35 with reverse), a preset browser that loads on one click, your own presets, RANDOM.
+**backwards** and play itself backwards after it (**REVERSE**). Loops play forwards, backwards, ping-pong or in reversed and
+shuffled pieces, in the song's tempo and the note's key. Then **MANGLE** (three effects that bend the sound itself: frequency
+shifter, ring modulator, crusher, folder, spectral freeze, phaser, flanger, slicer, tape stop, reverser), the **STUTTER** repeat
+engine, the **SPACE** effects (the TAILCRAFT chain) and **GLUE** (compression, saturation, body, air, width) shape the whole sound.
+161 factory presets in 14 groups, a preset browser that loads on one click, your own presets, RANDOM.
 No latency. AU instrument and VST3 for Mac (Logic Pro is the main host), plus a Standalone for quick tests.
 
 ## Identity (never changes once sessions are saved)
@@ -14,7 +16,7 @@ No latency. AU instrument and VST3 for Mac (Logic Pro is the main host), plus a 
 | | |
 |---|---|
 | Product name | FLIMMER |
-| Version | 0.2.0 |
+| Version | 0.3.0 |
 | AU | `aumu FlMr Artn` (instrument). Its own code: STUTTER is `StUt`, STRING TUNER `StTr`, TAILCRAFT `TlCr`, NORDLYS `NrLy`, TONEFALL `TnFl` |
 | Bundle | `no.artinod.flimmer` |
 | Manufacturer | ARTINOD (`Artn`) |
@@ -31,6 +33,28 @@ builds AU + VST3, packages and verifies the identity, and installs for your user
 The AU is validated with `auval`. Builds go to `~/Documents/Flimmer`.
 
 The first time: right-click `START.command` > Open (macOS asks because the file was downloaded).
+
+## What changed in 0.3.0
+
+After 0.2: "proper reverse needs audio loops in the synth, and more effect, not only reverb and delay".
+
+- **LOOP, a tenth exciter.** 12 built-in loops (2 bars, made by FLIMMER itself: Glass Arp, Pulse Chords, Tape Drums, Choir Chops,
+  Bell Steps, Dust Groove, Bass Walk, Soft Keys, Granular Rain, Breath Waves, Vox Arp, Ticking Wood) or **your own loop** (LOAD, or
+  drop a file on the picture). A loop plays in the song's tempo and follows the key (KEY off keeps drums at their own pitch).
+  **DIRECTION:** Forward, **Reverse** (the whole loop played backwards, sample by sample), Ping-pong, **Reverse slices** (in order,
+  every 1/16 to 1/2 played backwards), Shuffle and Shuffle + reverse (the pieces in a new order every round).
+  **MODE:** Sync (the tempo stays on every note: two-grain time stretch) or Tape (higher notes play faster, like a tape).
+  **LENGTH** stretches it (Auto, 1 beat to 4 bars), **START** sets where a note begins when the song is stopped. While the song plays,
+  every note starts in step with the bar, so a chord of loops stays together. The loop is heard through DRY and also plays the engines.
+- **MANGLE, a new effects page** with three places in series, after the voices and before STUTTER and SPACE:
+  Freq Shift (barber-pole spirals with feedback), Ring Mod (fixed, or tracking the note in harmonic ratios), Crush, Fold,
+  Spectral (freeze, smear, shift ±12 st, blur), Phaser, Flanger, Slicer (tempo-synced repeats, reversed pieces and half-speed slips),
+  Tape Stop (by hand or every 1, 2 or 4 bars) and **Reverser** (plays what you just played backwards, in time, an octave up or down,
+  with feedback). The first knob and the mix of each place are modulation targets.
+- **44 new presets** in three new groups: LOOPS (15), BACKWARDS (13, loops played backwards and in pieces) and MANGLE (16).
+- **Levels:** the level measurement carried the previous preset's volume into the first milliseconds of the next one, so some 0.2
+  presets were trimmed too quiet. Fixed (a reset now starts at the new level) and every preset measured again.
+- 0.2 sessions open as they were, with MANGLE empty and LOOP at its defaults.
 
 ## What changed in 0.2.0
 
@@ -68,8 +92,9 @@ the tempo (REVERSE lengths, STUTTER patterns, the sequencer); without the transp
 ```
  EXCITE ──┬─────────── ENGINE A ─┐              (per note, up to 16 notes)
  (hit,    │                      ├─ REVERSE ─ TONE (filter, drive, sub) ─ AMP ─┐
-  breath, ├─(A+B)───── ENGINE B ─┘  swell/echo                                  ├─ STUTTER ─ SPACE ─ GLUE ─ OUTPUT
-  voice)  └─(A>B: A plays B, + FEED)                                            ┘
+  breath, ├─(A+B)───── ENGINE B ─┘  swell/echo                                  ├─ MANGLE ─ STUTTER ─ SPACE ─ GLUE ─ OUTPUT
+  voice,  └─(A>B: A plays B, + FEED)                                            ┘  (3 places)
+  loop)
 ```
 
 ## EXCITE: what plays the engines
@@ -85,11 +110,26 @@ the tempo (REVERSE lengths, STUTTER patterns, the sequencer); without the transp
 | Wave | A wavetable at the note (12 tables, POSITION, UNISON 1–7, DETUNE). |
 | Voice | A sung sound at the note with the formant-preserving pitch shifter from TONEFALL/STUTTER (FORMANT 100 % keeps the vowel). |
 | Grains | Grains of a sung sound at the note (DENSITY, SPEED). |
+| Loop | An audio loop in the song's tempo and the note's key: forwards, backwards, ping-pong, reversed or shuffled pieces (see below). |
 
 **LEVEL** drives the engines (harder = more saturation in the loops), **DRY** lets you hear the exciter itself.
 Voice and Grains play a built-in sound (*Aah*, *Ooh*, *Eeh*, *Choir*, *Whisper*, *Glass*) or **your own sample**: press LOAD or drag a
 file onto the picture (wav, aiff, flac, ogg; mp3/m4a where macOS reads them; up to 60 s). FLIMMER finds its pitch and plays it in tune;
 the sample is saved inside the Logic project.
+
+### LOOP
+
+| Control | What it does |
+|---|---|
+| Loop | Glass Arp, Pulse Chords, Tape Drums, Choir Chops, Bell Steps, Dust Groove, Bass Walk, Soft Keys, Granular Rain, Breath Waves, Vox Arp, Ticking Wood (2 bars each, in C, made by FLIMMER), or Your sample |
+| Direction | Forward, Reverse, Ping-pong, Reverse slices, Shuffle, Shuffle + rev |
+| Mode | Sync: keeps the song's tempo on every note (two 45 ms grains). Tape: higher notes play faster and higher, like a tape machine |
+| Length | Auto (as made; your sample is fitted to the nearest 1, 2, 4, 8 ... beats at the song's tempo), 1 beat, 2 beats, 1, 2 or 4 bars |
+| Slice | The piece length for Reverse slices and Shuffle: 1/16, 1/8, 1/4, 1/2 |
+| KEY | On: transposed from C3 to the note you play (your sample: from its detected pitch). Off: its own pitch (drums), only the engines follow |
+| START | Where a note starts while the song is stopped; with the song playing it shifts the loop against the bar. *Excite position* in the matrix scrubs it |
+
+SUSTAIN is the loop's level while the key is held, LENGTH its fade-in, DRY how much of the loop you hear next to the engines.
 
 ## ENGINE A and ENGINE B: the tuned effects
 
@@ -132,7 +172,24 @@ Each engine: OCTAVE, SEMI, FINE, LEVEL, **RING** (50 ms to endless), **TONE** (d
 - **MODULATION:** 12 routes. Sources: LFO 1, LFO 2, Mod env, Velocity, Key, Mod wheel, Aftertouch, Random (per note), Sequencer, Macro 1–4.
   Targets: the exciter (color, level, dry, sustain, sample position), each engine (ring, tone, shape, level, pitch), reverse swell and echo,
   filter cutoff and reso, drive, sub, amp, pan, pitch, the LFO rates, STUTTER mix, SPACE (mix, feedback, the first knob and the mix of
-  each slot) and GLUE.
+  each slot), GLUE, and MANGLE (the first knob and the mix of each place).
+
+## MANGLE
+
+Three places in series (< > moves an effect), each with a type, ON, four knobs and MIX. MANGLE ON bypasses all three.
+
+| Effect | Knobs | Sound |
+|---|---|---|
+| Freq Shift | SHIFT (±2.5 kHz), FEEDBACK, SPREAD (left up, right down), DRIFT | Moves every frequency by the same amount: inharmonic bells, endless spirals with feedback |
+| Ring Mod | FREQ (20 Hz to 4 kHz, or a ratio of the note with TRACK), TRACK, SHAPE (sine > square), DRIVE | Metallic sidebands; with TRACK it stays in key |
+| Crush | BITS (16 to 1.5), RATE (1 to 1/64), JITTER, TONE | Old samplers, grit, aliasing |
+| Fold | DRIVE, FOLD (soft clip > wavefolder), BIAS (even harmonics), TONE | Hard, bright, metallic harmonics |
+| Spectral | FREEZE (past half way), SMEAR, SHIFT (±12 st), BLUR | FREEZE holds the fullest sound since it was switched on |
+| Phaser | RATE, DEPTH, FEEDBACK (±), CENTER | Six-stage swirl |
+| Flanger | RATE, DEPTH, FEEDBACK (±), DELAY | Jets and combs |
+| Slicer | SLICE (1/4 to 1/32), CHANCE, REVERSE, REPEAT | Tempo-synced repeats, reversed pieces, half-speed slips |
+| Tape Stop | STOP (automate it), AUTO (every 1, 2 or 4 bars), TIME, CURVE | Slows to a halt like a tape |
+| Reverser | LENGTH (1/8 to 2 bars), PITCH (same, octave up, octave down), FADE, FEEDBACK | Plays what you just played backwards, in time with the song |
 
 ## STUTTER
 
@@ -147,7 +204,7 @@ The TAILCRAFT core: four slots (reverb, delay, pitch, filter, grain, reverse, ta
 with < > to move a module, FEEDBACK from the end of the chain to the start (shimmer spirals), WIDTH, LOW/HIGH CUT, **FREEZE**
 (the tails hold: play over a frozen chord) and FX ON. See the TAILCRAFT README for every module's knobs.
 
-## Presets (117 factory presets, plus your own)
+## Presets (161 factory presets, plus your own)
 
 Click the preset name at the top to open the **preset browser**: groups on the left, the presets with one line about each on the right.
 One click loads a preset and closes the browser (Esc or CLOSE closes it without a change). **<** and **>** step through them.
@@ -168,13 +225,16 @@ Every factory preset is level-matched.
 | RHYTHM | 10 | Stutter bells, reverse stutter choir, glitch plucks, pulse room, tape stop keys, dotted echo mallets, reverse gate strings, seq comb, trance strings, broken clock |
 | BASS | 8 | Sub string, bowed bass, body bass, comb bass, room bass, reverse bass, growl vowel bass, deep pulse |
 | FX | 8 | Riser room, reverse impact, downlifter, laser strings, alien voice, explosion cloud, suck in, infinite spiral |
+| LOOPS | 15 | Glass arp room, pulse strings, tape drum comb, choir chop hall, bell steps cloud, dust groove body, walking bass string, soft keys vowel, granular rain shimmer, breath waves room, vox arp comb, ticking wood bars, tape speed glass, half-time keys, double-time drums |
+| BACKWARDS | 13 | Reverse glass arp, backwards choir, reverse bells, backwards drums, reverse keys tape, ping-pong rain, reverse slice arp, reversed vox echo, shuffled drums, shuffle reverse keys, backwards bass, reverse breath swell, **Your Loop Reversed** (load your own loop) |
+| MANGLE | 16 | Barber pole bells, shifted glass pad, tracked ring pluck, robot choir, crushed room, folded bass, spectral freeze pad, spectral octave choir, deep phaser strings, jet drums, sliced pad, tape halt keys, reverser piano, reverser octave glass, mangle chain, broken radio |
 
 A preset sets everything except OUTPUT and BPM. The macros go to 0, FREEZE and HOLD go off.
 
 ## Render tool (listening without a DAW)
 
 ```
-g++ -std=c++17 -O2 -ffp-contract=off -ICore/include -ICore/ext Core/src/*.cpp Core/ext/*.cpp Core/tools/fl_render.cpp -o fl_render
+g++ -std=c++17 -O2 -ffp-contract=off -ICore/include -ICore/ext Core/src/*.cpp Core/ext/*.cpp Core/tools/fl_render.cpp -pthread -o fl_render
 ./fl_render --list
 ./fl_render out.wav --preset 3 --notes 57,60,64 --hold 3 --tail 4 --macro 0.5,0.5,0.4,0
 ./fl_render out.wav --preset 100 --sample my-vowel.wav --notes 60,64,67
@@ -189,36 +249,44 @@ g++ -std=c++17 -O2 -ffp-contract=off -ICore/include -ICore/ext Core/src/*.cpp Co
   Control and modulation run every 16 samples per voice. A loaded sample is analysed on the message thread and handed over without locks.
   The presets live in `Core/src/fl_presets.cpp` in physical units (Hz, ms, seconds, beats), shared by the plugin, the render tool and the tests.
 - `Source/`: the JUCE shell. Every parameter is described once in `Parameters.cpp` (id, range, display, where it lives in the core).
-  0.2 starts a new parameter layout (ParameterID version 2); from here ids never change and new ones are appended last.
+  0.2 starts a new parameter layout (ParameterID version 2); from here ids never change and new ones are appended last
+  (0.3: LOOP and MANGLE, version 3). `Core/src/fl_loops.cpp` makes the built-in loops (once per process, at 48 kHz, on a background
+  thread, about a second); `Core/src/fl_mangle.cpp` is MANGLE (no allocation on the audio thread).
 - `Tests/OfflineTest.cpp` and `Core/tests/fl_tests.cpp` run without an audio device or a display.
   `.github/workflows/build.yml` builds and tests on a Mac (Apple clang, libc++, arm64) and runs `auval -strict` on every push.
 
 ## Measured and tested (offline, Linux, g++ 13 and clang 18 with libc++, JUCE 9.0.5)
 
-- Core test: 584 checks, 0 failures, with both libstdc++ and libc++ (the Mac's C++ library). Plugin test: 71 checks, 0 failures.
+- Core test: 835 checks, 0 failures, with both libstdc++ and libc++ (the Mac's C++ library). Plugin test: 75 checks, 0 failures.
   ASan/UBSan: 240 random patches at 44.1/96 kHz with random block sizes, no errors.
 - Tuning (note A3, 220 Hz): Room, String, Body, Comb and Vowel within ±15 cents (most within ±5); octave and semitone offsets exact.
 - Every exciter into every engine (63 pairs): finite, no clipping, all calibrated to about −16 dB.
 - REVERSE: a 1/4 swell starts more than 16 dB down and HIT strikes when it arrives; the reversed echo is silent while recording,
   then grows towards its end like reversed audio, at the note's pitch (and an octave up when chosen).
-- All 117 presets with the macros at 0 and 100 %, with the song playing and stopped: finite, peaks at or below 0 dBFS, loudest
+- LOOP: Reverse is the forward loop mirrored (correlation above 0.95 for three loops); Tape an octave up plays exactly twice as
+  fast; Sync a fifth up plays 700 cents up at the same tempo; KEY off keeps the pitch; all 12 loops x 6 directions finite and audible.
+- MANGLE: empty places leave the sound bit-identical; every effect at its defaults within 8 dB of the dry level; every knob at both
+  ends finite; the Reverser turns a rising glide into a falling one, in time.
+- All 161 presets with the macros at 0 and 100 %, with the song playing and stopped: finite, peaks at or below 0 dBFS, loudest
   300 ms between −30 and −4 dB. Level-matched around −13 dB (plucks a little lower, by their peaks). RANDOM: 30 seeds playable and repeatable.
 - Plugin: every preset sounds with Logic playing, stopped and without a position; MIDI is sample-accurate; every preset reaches the
   core exactly; state, macro names, the title and the loaded sample come back with the session; a 0.1 session opens on preset 1;
-  user presets save, load and delete; a click on any of the 117 presets in the browser loads it; ZOOM. 44.1, 48 and 96 kHz.
+  user presets save, load and delete; a click on any of the 161 presets in the browser loads it; ZOOM. 44.1, 48 and 96 kHz.
 - CPU (48 kHz, in the container): an 8-note chord is about 14 % of one core for a typical preset, 30 % for the heaviest
-  (two shimmer/room engines). A Mac M-series core is faster.
+  (two shimmer/room engines, or the spectral and reverser presets). The LOOPS, BACKWARDS and MANGLE presets: median 11.5 %. A Mac M-series core is faster.
 
 The Mac build (AU, VST3, the tests above, and `auval -strict -v aumu FlMr Artn`) runs on GitHub Actions on every push.
 
-## Known limitations in 0.2.0
+## Known limitations in 0.3.0
 
 - The STUTTER pattern runs only while Logic plays (HOLD works any time). Without the transport, REVERSE lengths and the sequencer use BPM.
 - REVERSE ECHO records at most 2 seconds of each note (longer lengths at slow tempos are cut to 2 s).
-- Voice and Grains take one sample at a time (mono). No arpeggiator yet. No MPE.
+- Voice, Grains and your loop take one sample at a time (mono; the built-in loops are stereo). No arpeggiator yet. No MPE.
+- A loop in Sync mode far from its own key (more than about an octave) sounds grainy: that is the time stretch. Tape mode has no grains.
+- The built-in loops are made when the first FLIMMER opens (about a second in the background); until then LOOP is silent.
 
 ## Roadmap (suggested)
 
-1. **0.3:** a reverse sampler mode (record the audio input and play it backwards in key), an arpeggiator, a third engine slot,
-   per-engine REVERSE, drag-and-drop modulation.
-2. **0.4:** MPE (per-note pressure on RING and SHAPE), morph between two presets, your own wavetables from a file.
+1. **0.4:** record the audio input (or a bounce) as a loop, more built-in loops, an arpeggiator, a third engine slot,
+   drag-and-drop modulation.
+2. **0.5:** MPE (per-note pressure on RING and SHAPE), morph between two presets, your own wavetables from a file.
