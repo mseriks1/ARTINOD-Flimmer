@@ -6,7 +6,7 @@
 
 // Every parameter is described once here: its id, name, range, display and where it lives in fl_params.
 // Parameter ids are part of the saved state and of host automation: never rename, remove or reorder them.
-// FLIMMER 0.1.0 starts the layout (ParameterID version 1). New parameters are appended last with a higher version.
+// FLIMMER 0.2.0 starts a new layout (ParameterID version 2: the 0.1 sound engine is gone). New parameters are appended last with a higher version.
 namespace fl
 {
 enum class Kind { Float, Choice, Bool, Int };
@@ -20,7 +20,7 @@ struct Spec
     std::function<juce::String (float)> text;              // display (may be null)
     std::function<double (const fl_params&)> get;
     std::function<void (fl_params&, double)> set;
-    int version = 1;
+    int version = 2;
 };
 
 const std::vector<Spec>& specs();                 // all parameters, in their fixed order
@@ -29,7 +29,9 @@ const Spec* find (const juce::String& id);
 // ids used by the editor
 namespace id
 {
-    inline juce::String osc (int o, const char* what) { return "o" + juce::String (o + 1) + what; }   // on wave pos oct semi fine lvl uni det spr
+    inline juce::String eng (int k, const char* what) { return juce::String (k == 0 ? "ea" : "eb") + what; }   // type oct semi fine lvl dec tone shape width
+    inline constexpr const char* extype = "extype";
+    inline constexpr const char* exsrc = "exsrc";
     inline juce::String macro (int m) { return "m" + juce::String (m + 1); }
     inline juce::String lfo (int i, const char* what) { return "lfo" + juce::String (i + 1) + what; }  // shape sync hz div retrig
     inline juce::String seqStep (int i) { return "seq" + juce::String (i + 1); }

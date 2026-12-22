@@ -59,42 +59,63 @@ std::vector<Spec> build()
     for (int i = 0; i < FL_PLAY_COUNT; ++i) plays.add (fl_play_mode_name (i));
     for (int i = 0; i < TC_T_COUNT; ++i) fxTypes.add (tc_type_name (i));
 
-    for (int o = 0; o < FL_OSCS; ++o)
+    juce::StringArray exciters, engines, divs = lfoDivNames();
+    for (int i = 0; i < FL_EX_COUNT; ++i) exciters.add (fl_exciter_name (i));
+    for (int i = 0; i < FL_E_COUNT; ++i) engines.add (fl_engine_name (i));
+    const auto oct = [] (float v) { return (v > 0 ? "+" : "") + juce::String (juce::roundToInt (v)) + " oct"; };
+    const auto ring = [] (float v) { const double t = 0.05 * std::pow (600.0, (double) v); return v >= 0.995f ? juce::String ("endless") : (t >= 1.0 ? juce::String (t, t < 10 ? 1 : 0) + " s" : juce::String (juce::roundToInt (t * 1000.0)) + " ms"); };
+
+    // EXCITE: what strikes, blows or bows the engines
+    B.c (id::extype, "Excite Type", exciters, G_(p.ex_type), S_(p.ex_type, I_(x)));
+    B.f ("exlvl", "Excite Level", 0.f, 1.f, G_(p.ex_level), S_(p.ex_level, x), pct);
+    B.f ("excolor", "Excite Color", 0.f, 1.f, G_(p.ex_color), S_(p.ex_color, x), pct);
+    B.f ("exdecay", "Excite Length", 1.f, 2000.f, G_(p.ex_decay_ms), S_(p.ex_decay_ms, x), ms, 60.f);
+    B.f ("exsus", "Excite Sustain", 0.f, 1.f, G_(p.ex_sustain), S_(p.ex_sustain, x), pct);
+    B.f ("exdens", "Excite Density", 0.f, 1.f, G_(p.ex_density), S_(p.ex_density, x), pct);
+    B.f ("exdry", "Excite Dry", 0.f, 1.f, G_(p.ex_dry), S_(p.ex_dry, x), pct);
+    B.c ("exwave", "Excite Wavetable", waves, G_(p.ex_wave), S_(p.ex_wave, I_(x)));
+    B.f ("exwpos", "Excite Wave Position", 0.f, 1.f, G_(p.ex_wave_pos), S_(p.ex_wave_pos, x), pct);
+    B.i ("exuni", "Excite Unison", 1, 7, G_(p.ex_unison), S_(p.ex_unison, I_(x)), [] (float v) { return juce::String (juce::roundToInt (v)) + " v"; });
+    B.f ("exdet", "Excite Detune", 0.f, 1.f, G_(p.ex_detune), S_(p.ex_detune, x), pct);
+    B.c (id::exsrc, "Excite Sound", gsrc, G_(p.ex_source), S_(p.ex_source, I_(x)));
+    B.f ("exspos", "Excite Sample Position", 0.f, 1.f, G_(p.ex_pos), S_(p.ex_pos, x), pct);
+    B.f ("exspeed", "Excite Sample Speed", -1.f, 2.f, G_(p.ex_speed), S_(p.ex_speed, x), [] (float v) { return std::abs (v) < 0.005f ? juce::String ("hold") : juce::String (v, 2) + "x"; });
+    B.f ("exform", "Excite Formant", 0.f, 1.f, G_(p.ex_formant), S_(p.ex_formant, x), pct);
+
+    // ENGINE A / B: the tuned resonators that sing the note
+    for (int k = 0; k < FL_ENGINES; ++k)
     {
-        const juce::String n = "Osc " + juce::String (o + 1) + " ";
-        B.b (id::osc (o, "on"), n + "On", G_(p.osc[o].on), S_(p.osc[o].on, x > 0.5 ? 1 : 0));
-        B.c (id::osc (o, "wave"), n + "Wave", waves, G_(p.osc[o].wave), S_(p.osc[o].wave, I_(x)));
-        B.f (id::osc (o, "pos"), n + "Position", 0.f, 1.f, G_(p.osc[o].pos), S_(p.osc[o].pos, x), pct);
-        B.i (id::osc (o, "oct"), n + "Octave", -3, 3, G_(p.osc[o].octave), S_(p.osc[o].octave, I_(x)), [] (float v) { return (v > 0 ? "+" : "") + juce::String (juce::roundToInt (v)) + " oct"; });
-        B.f (id::osc (o, "semi"), n + "Semitones", -12.f, 12.f, G_(p.osc[o].semi), S_(p.osc[o].semi, std::round (x)), st).step = 1.f;
-        B.f (id::osc (o, "fine"), n + "Fine", -100.f, 100.f, G_(p.osc[o].fine), S_(p.osc[o].fine, x), [] (float v) { return juce::String (juce::roundToInt (v)) + " ct"; });
-        B.f (id::osc (o, "lvl"), n + "Level", 0.f, 1.f, G_(p.osc[o].level), S_(p.osc[o].level, x), pct);
-        B.i (id::osc (o, "uni"), n + "Unison", 1, 7, G_(p.osc[o].unison), S_(p.osc[o].unison, I_(x)), [] (float v) { return juce::String (juce::roundToInt (v)) + " v"; });
-        B.f (id::osc (o, "det"), n + "Detune", 0.f, 1.f, G_(p.osc[o].detune), S_(p.osc[o].detune, x), pct);
-        B.f (id::osc (o, "spr"), n + "Stereo", 0.f, 1.f, G_(p.osc[o].spread), S_(p.osc[o].spread, x), pct);
+        const juce::String n = juce::String ("Engine ") + (k == 0 ? "A " : "B ");
+        B.c (id::eng (k, "type"), n + "Type", engines, G_(p.eng[k].type), S_(p.eng[k].type, I_(x)));
+        B.i (id::eng (k, "oct"), n + "Octave", -3, 3, G_(p.eng[k].octave), S_(p.eng[k].octave, I_(x)), oct);
+        B.f (id::eng (k, "semi"), n + "Semitones", -12.f, 12.f, G_(p.eng[k].semi), S_(p.eng[k].semi, std::round (x)), st).step = 1.f;
+        B.f (id::eng (k, "fine"), n + "Fine", -100.f, 100.f, G_(p.eng[k].fine), S_(p.eng[k].fine, x), [] (float v) { return juce::String (juce::roundToInt (v)) + " ct"; });
+        B.f (id::eng (k, "lvl"), n + "Level", 0.f, 1.f, G_(p.eng[k].level), S_(p.eng[k].level, x), pct);
+        B.f (id::eng (k, "dec"), n + "Ring", 0.f, 1.f, G_(p.eng[k].decay), S_(p.eng[k].decay, x), ring);
+        B.f (id::eng (k, "tone"), n + "Tone", 0.f, 1.f, G_(p.eng[k].tone), S_(p.eng[k].tone, x), pct);
+        B.f (id::eng (k, "shape"), n + "Shape", 0.f, 1.f, G_(p.eng[k].shape), S_(p.eng[k].shape, x), pct);
+        B.f (id::eng (k, "width"), n + "Width", 0.f, 1.f, G_(p.eng[k].width), S_(p.eng[k].width, x), pct);
     }
-    B.f ("sub", "Sub", 0.f, 1.f, G_(p.sub), S_(p.sub, x), pct);
-    B.f ("noise", "Noise", 0.f, 1.f, G_(p.noise), S_(p.noise, x), pct);
+    B.c ("eroute", "Engine Routing", juce::StringArray { "A + B", "A > B" }, G_(p.eng_route), S_(p.eng_route, I_(x)));
+    B.f ("bfeed", "Engine B Feed", 0.f, 1.f, G_(p.b_feed), S_(p.b_feed, x), pct);
 
-    B.b ("gon", "Voice On", G_(p.g_on), S_(p.g_on, x > 0.5 ? 1 : 0));
-    B.c ("gsrc", "Voice Sound", gsrc, G_(p.g_source), S_(p.g_source, I_(x)));
-    B.c ("gmode", "Voice Mode", juce::StringArray { "Voice", "Cloud" }, G_(p.g_mode), S_(p.g_mode, I_(x)));
-    B.f ("glvl", "Voice Level", 0.f, 1.f, G_(p.g_level), S_(p.g_level, x), pct);
-    B.f ("gpos", "Voice Position", 0.f, 1.f, G_(p.g_pos), S_(p.g_pos, x), pct);
-    B.f ("gspeed", "Voice Speed", -1.f, 2.f, G_(p.g_speed), S_(p.g_speed, x), [] (float v) { return std::abs (v) < 0.005f ? juce::String ("hold") : juce::String (v, 2) + "x"; });
-    B.f ("gform", "Voice Formant", 0.f, 1.f, G_(p.g_formant), S_(p.g_formant, x), pct);
-    B.f ("gshift", "Voice Formant Shift", -12.f, 12.f, G_(p.g_shift), S_(p.g_shift, x), st);
-    B.f ("gsize", "Voice Grain Size", 20.f, 400.f, G_(p.g_size_ms), S_(p.g_size_ms, x), ms, 100.f);
-    B.f ("gspray", "Voice Spray", 0.f, 1.f, G_(p.g_spray), S_(p.g_spray, x), pct);
-    B.b ("gloop", "Voice Loop", G_(p.g_loop), S_(p.g_loop, x > 0.5 ? 1 : 0));
+    // REVERSE: each note swells in backwards, and/or plays itself backwards after it
+    B.f ("rvswell", "Reverse Swell", 0.f, 1.f, G_(p.rv_swell), S_(p.rv_swell, x), pct);
+    B.c ("rvswdiv", "Reverse Swell Length", divs, G_(p.rv_swell_div), S_(p.rv_swell_div, I_(x)));
+    B.b ("rvhit", "Reverse Hit", G_(p.rv_hit), S_(p.rv_hit, x > 0.5 ? 1 : 0));
+    B.f ("rvecho", "Reverse Echo", 0.f, 1.f, G_(p.rv_echo), S_(p.rv_echo, x), pct);
+    B.c ("rvecdiv", "Reverse Echo Length", divs, G_(p.rv_echo_div), S_(p.rv_echo_div, I_(x)));
+    B.c ("rvpitch", "Reverse Echo Pitch", juce::StringArray { "Same", "Octave up", "Octave down" }, G_(p.rv_pitch), S_(p.rv_pitch, I_(x)));
+    B.f ("rvdry", "Reverse Forward Level", 0.f, 1.f, G_(p.rv_dry), S_(p.rv_dry, x), pct);
 
+    // TONE
     B.c ("ftype", "Filter Type", filters, G_(p.f_type), S_(p.f_type, I_(x)));
     B.f ("fcut", "Filter Cutoff", 20.f, 20000.f, G_(p.f_cutoff), S_(p.f_cutoff, x), hz, 1000.f);
     B.f ("freso", "Filter Reso", 0.f, 1.f, G_(p.f_reso), S_(p.f_reso, x), pct);
-    B.f ("fdrive", "Filter Drive", 0.f, 1.f, G_(p.f_drive), S_(p.f_drive, x), pct);
     B.f ("fenv", "Filter Env", -1.f, 1.f, G_(p.f_env), S_(p.f_env, x), bip);
     B.f ("fkey", "Filter Key", 0.f, 1.f, G_(p.f_key), S_(p.f_key, x), pct);
-    B.f ("fvel", "Filter Velocity", 0.f, 1.f, G_(p.f_vel), S_(p.f_vel, x), pct);
+    B.f ("drive", "Drive", 0.f, 1.f, G_(p.drive), S_(p.drive, x), pct);
+    B.f ("sub", "Sub", 0.f, 1.f, G_(p.sub), S_(p.sub, x), pct);
 
     B.f ("aa", "Amp Attack", 0.f, 10000.f, G_(p.amp.a_ms), S_(p.amp.a_ms, x), ms, 300.f);
     B.f ("ad", "Amp Decay", 1.f, 10000.f, G_(p.amp.d_ms), S_(p.amp.d_ms, x), ms, 500.f);
@@ -171,6 +192,10 @@ std::vector<Spec> build()
     B.b (id::fxfreeze, "FX Freeze", G_(p.fx_freeze), S_(p.fx_freeze, x > 0.5 ? 1 : 0));
     B.b ("fxon", "FX On", G_(p.fx_on), S_(p.fx_on, x > 0.5 ? 1 : 0));
 
+    B.f ("glue", "Glue", 0.f, 1.f, G_(p.glue), S_(p.glue, x), pct);
+    B.f ("body", "Body", -1.f, 1.f, G_(p.body), S_(p.body, x), [] (float v) { return (v > 0 ? "+" : "") + juce::String (v * 6.f, 1) + " dB"; });
+    B.f ("air", "Air", -1.f, 1.f, G_(p.air), S_(p.air, x), [] (float v) { return (v > 0 ? "+" : "") + juce::String (v * 6.f, 1) + " dB"; });
+    B.f ("width", "Width", 0.f, 1.f, G_(p.width), S_(p.width, x), [] (float v) { return juce::String (juce::roundToInt (v * 200.f)) + " %"; });
     B.f (id::volume, "Preset Level", -24.f, 18.f, G_(p.volume_db), S_(p.volume_db, x), [] (float v) { return juce::String (v, 1) + " dB"; }).step = 0.1f;
     B.f (id::output, "Output", -24.f, 12.f, G_(p.output_db), S_(p.output_db, x), [] (float v) { return juce::String (v, 1) + " dB"; }).step = 0.1f;
     B.f (id::bpm, "BPM (no host tempo)", 40.f, 240.f, G_(p.bpm), S_(p.bpm, x), [] (float v) { return juce::String (v, 1); }).step = 0.1f;

@@ -73,7 +73,7 @@ public:
     int presetSerial() const { return presetChanges.load(); }
 
     juce::AudioProcessorValueTreeState apvts;
-    static constexpr int stateVersion = 1;
+    static constexpr int stateVersion = 2;   // 2 = FLIMMER 0.2 (the new engine)
 
 private:
     fl_core* core = nullptr;

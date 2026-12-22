@@ -223,8 +223,10 @@ bool FlimmerProcessor::loadSampleFile (const juce::File& f)
         for (int i = 0; i < n; ++i) mono[(size_t) i] += x[i] / (float) buf.getNumChannels();
     }
     if (! loadSampleData (mono.data(), n, r->sampleRate, f.getFileNameWithoutExtension())) return false;
-    setParam ("gsrc", (float) FL_GS_USER);
-    setParam ("gon", 1.f);
+    // your sample sings through the VOICE exciter (or GRAINS, if that is the one in use)
+    setParam (fl::id::exsrc, (float) FL_GS_USER);
+    const int ex = (int) std::lround (apvts.getRawParameterValue (fl::id::extype)->load());
+    if (ex != FL_EX_VOICE && ex != FL_EX_GRAINS) setParam (fl::id::extype, (float) FL_EX_VOICE);
     return true;
 }
 
@@ -295,7 +297,7 @@ bool FlimmerProcessor::saveUserPreset (const juce::String& rawName)
 bool FlimmerProcessor::loadUserPreset (const juce::File& f)
 {
     auto xml = juce::XmlDocument::parse (f);
-    if (xml == nullptr || ! xml->hasTagName ("FLIMMERPRESET")) return false;
+    if (xml == nullptr || ! xml->hasTagName ("FLIMMERPRESET") || xml->getIntAttribute ("version", 1) < 2) return false;   // 0.1 presets were for the old engine
     auto* values = xml->getChildByName ("PARAMS");
     if (values == nullptr) return false;
     // start from the defaults, so a preset from an older version gets the defaults for what it does not have
@@ -335,7 +337,8 @@ void FlimmerProcessor::randomize()
         for (int m = 0; m < FL_MACROS; ++m) macroNames[m] = fl_random_macro_name (m);
     }
     setCustomTitle ({}, "RANDOM  |  #" + juce::String::toHexString ((int) (randomSeed & 0xffff)).toUpperCase(),
-                    juce::String ("A random patch: ") + fl_wave_name (p.osc[0].wave) + (p.g_on ? " + voice" : "")
+                    juce::String ("A random patch: ") + fl_exciter_name (p.ex_type) + " into " + fl_engine_name (p.eng[0].type)
+                        + (p.eng[1].type != FL_E_OFF ? juce::String (" and ") + fl_engine_name (p.eng[1].type) : juce::String())
                         + ". Press RANDOM again for another, SAVE it in the preset browser if you like it");
 }
 
@@ -522,6 +525,7 @@ void FlimmerProcessor::setStateInformation (const void* data, int size)
     auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
     auto tree = juce::ValueTree::fromXml (*xml);
+    const bool oldEngine = (int) tree.getProperty ("stateVersion", 1) < 2;   // a FLIMMER 0.1 session: its sound engine is gone
     currentProgram = juce::jlimit (0, fl_preset_count() - 1, (int) tree.getProperty ("program", 0));
     uiScale.store ((float) juce::jlimit (0.5, 2.0, (double) tree.getProperty ("uiScale", (double) loadDefaultUiScale())));
     for (int m = 0; m < FL_MACROS; ++m)
@@ -542,6 +546,7 @@ void FlimmerProcessor::setStateInformation (const void* data, int size)
     }
     else if (! sampleData.empty()) clearSample();
     for (auto* k : { "sample", "sampleRate", "sampleName" }) tree.removeProperty (k, nullptr);
+    if (oldEngine) { setCurrentProgram (0); return; }
     apvts.replaceState (tree);
 }
 

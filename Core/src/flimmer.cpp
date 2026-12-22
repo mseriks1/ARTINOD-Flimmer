@@ -1,4 +1,4 @@
-// flimmer.cpp - ARTINOD FLIMMER core (see flimmer.h).
+// flimmer.cpp - ARTINOD FLIMMER core 0.2 (see flimmer.h): effects that play the notes.
 #include "flimmer.h"
 #include "stutter.h"
 #include "tonefall.h"
@@ -464,6 +464,193 @@ struct Grain {
 }  // namespace
 
 // ------------------------------------------------------------------ the core
+// ------------------------------------------------------------------ FLIMMER 0.2: effects that play the notes
+namespace {
+
+constexpr int kModes = 20;          // BODY / ROOM resonators
+constexpr int kFdn = 8;             // ROOM lines
+constexpr int kCloudGrains = 10;
+constexpr double kMinHz = 20.0;
+// level calibration (dB): measured so that every exciter into every engine lands near the same loudness (see tools/lab)
+double kCalibDb[FL_E_COUNT][FL_EX_COUNT] = {
+  { 26.4, 11.7, 35.1, 6.5, -9.3, 27.3, -14.9, -14.5, -7.5 },
+  { 36.8, 15.6, 41.9, 13.2, -7.3, 32.8, -13.4, -12.9, -4.2 },
+  { 35.1, 12.3, 53.0, 8.5, -8.4, 35.5, -18.3, -16.0, -11.0 },
+  { 34.0, 13.2, 39.4, 15.6, -9.2, 31.2, -14.4, -15.0, -5.3 },
+  { 85.9, 73.7, 107.8, 20.3, 8.6, 53.4, -7.2, -2.2, 1.5 },
+  { 97.8, 86.0, 110.0, 21.4, 4.6, 54.8, -7.8, -7.4, 2.4 },
+  { 13.1, 1.2, 23.8, -4.4, -22.4, 13.2, -20.1, -26.3, -19.0 },
+  { 38.1, 30.6, 54.2, 15.8, 4.0, 43.9, -5.8, -4.5, 0.8 }
+};
+
+// a ring buffer over memory owned by someone else; read(d) = d samples back (fractional, cubic)
+struct Ring {
+  float* b = nullptr; int n = 0; int w = 0;
+  void attach(float* mem, int len) { b = mem; n = len; w = 0; if (b) std::memset(b, 0, sizeof(float) * (size_t) n); }
+  inline void write(double x) { b[w] = (float) x; if (++w >= n) w = 0; }
+  inline double read(double d) const {
+    d = clampv(d, 1.0, (double) n - 3.0);
+    double p = (double) w - d;
+    if (p < 0) p += n;
+    int i = (int) p; const double f = p - i;
+    const int im = i == 0 ? n - 1 : i - 1, i1 = i + 1 >= n ? i + 1 - n : i + 1, i2 = i + 2 >= n ? i + 2 - n : i + 2;
+    const double y0 = b[im], y1 = b[i], y2 = b[i1], y3 = b[i2];
+    const double c1 = 0.5 * (y2 - y0), c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3, c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+    return ((c3 * f + c2) * f + c1) * f + y1;
+  }
+  inline double readInt(int d) const { int p = w - d; while (p < 0) p += n; return b[p]; }
+};
+
+inline double t60Of(double decay) { return 0.05 * std::pow(600.0, clampv(decay, 0.0, 1.0)); }    // 0.05 s .. 30 s
+inline double loopGain(double delaySamples, double t60, double fs) { return std::pow(10.0, -3.0 * delaySamples / std::max(1.0, t60 * fs)); }
+inline double softClip(double x) { return x / std::sqrt(1.0 + x * x); }   // smooth, never above 1
+
+// partial ratios for BODY: harmonic string > free bar > bell > membrane/glass
+const double kRatios[4][kModes] = {
+  { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 },
+  { 1, 2.756, 5.404, 8.933, 13.344, 18.637, 24.81, 31.87, 39.81, 48.63, 58.33, 68.92, 80.39, 92.75, 106.0, 120.1, 135.1, 151.0, 167.8, 185.4 },
+  { 0.5, 1.0, 1.183, 1.506, 2.0, 2.514, 2.662, 3.011, 4.166, 5.433, 6.796, 8.215, 9.67, 11.17, 12.7, 14.3, 15.9, 17.6, 19.3, 21.1 },
+  { 1, 1.594, 2.136, 2.296, 2.653, 2.918, 3.156, 3.501, 3.600, 3.652, 4.060, 4.154, 4.229, 4.601, 4.832, 4.903, 5.131, 5.412, 5.6, 5.9 },
+};
+const double kFdnMs[kFdn] = { 31.7, 37.1, 41.9, 47.3, 53.3, 59.9, 67.1, 73.7 };
+const double kFdnIn[kFdn] = { 0.4, 0.4, -0.4, 0.4, 0.4, -0.4, 0.4, -0.4 };
+// vowel formants (F1, F2, F3) for A E I O U
+const double kVowel[5][3] = { { 800, 1150, 2900 }, { 400, 1600, 2700 }, { 300, 2250, 3000 }, { 450, 800, 2830 }, { 325, 700, 2530 } };
+
+struct Mode {
+  double yr = 0, yi = 0;      // state
+  double cr = 0, ci = 0;      // r * e^{i w}
+  double g = 0;               // input gain
+  float pl = 0.7f, pr = 0.7f;
+  bool on = false;
+};
+
+// a bank of decaying sinusoids (complex one-pole resonators)
+struct ModalBank {
+  Mode m[kModes];
+  int n = 0;
+  double key = -1.0;
+  void clear() { for (auto& q : m) { q.yr = q.yi = 0; } }
+  // ratios table interpolated by shape (0..1 over the 4 tables), or a fixed table (tbl >= 0)
+  void set(double f0, double fs, double t60, double tone, double shape, double width, int tbl, double t60Cap) {
+    const double k = f0 * 7.0 + t60 * 13.0 + tone * 17.0 + shape * 19.0 + width * 23.0 + tbl * 29.0 + t60Cap * 31.0 + fs;
+    if (k == key) return;
+    key = k;
+    n = 0;
+    double s = clampv(shape, 0.0, 1.0) * 3.0;
+    int t0 = std::min(2, (int) s); double fr = s - t0;
+    if (tbl >= 0) { t0 = tbl; fr = 0.0; }
+    for (int i = 0; i < kModes; ++i) {
+      const double ra = kRatios[t0][i], rb = kRatios[std::min(3, t0 + 1)][i];
+      const double ratio = fr <= 0.0 ? ra : std::exp(std::log(ra) + (std::log(rb) - std::log(ra)) * fr);
+      const double f = f0 * ratio;
+      Mode& q = m[i];
+      if (f >= fs * 0.45 || f < 15.0) { q.on = false; continue; }
+      // higher partials die sooner, more so when TONE is dark
+      const double damp = 1.0 + (ratio - 1.0) * (0.08 + 0.9 * (1.0 - tone) * (1.0 - tone));
+      const double t = std::min(t60Cap, t60 / std::max(1.0, damp));
+      const double r = std::pow(10.0, -3.0 / (std::max(0.01, t) * fs));
+      const double w = kTwoPi * f / fs;
+      q.cr = r * std::cos(w); q.ci = r * std::sin(w);
+      // level: tilt by TONE, normalised so that the resonance height does not depend on the decay
+      const double tilt = std::pow((double) (i + 1), -(1.25 - 1.1 * tone));
+      q.g = tilt * std::sqrt(1.0 - r) * 0.5;   // between impulse-normalised (hits) and peak-normalised (held exciters)
+      const double side = (i & 1) ? 1.0 : -1.0;
+      const double pan = side * width * (0.35 + 0.65 * ((i * 37) % 11) / 10.0);
+      q.pl = (float) std::cos((pan + 1.0) * kPi * 0.25) * 1.41421356f;
+      q.pr = (float) std::sin((pan + 1.0) * kPi * 0.25) * 1.41421356f;
+      q.on = true;
+      n = i + 1;
+    }
+  }
+  inline void tick(double x, double& L, double& R) {
+    for (int i = 0; i < n; ++i) {
+      Mode& q = m[i];
+      if (! q.on) continue;
+      const double yr = q.cr * q.yr - q.ci * q.yi + q.g * x;
+      const double yi = q.ci * q.yr + q.cr * q.yi;
+      q.yr = yr; q.yi = yi;
+      L += yi * q.pl; R += yi * q.pr;
+    }
+  }
+};
+
+struct OnePole {   // y = y + a (x - y)
+  double y = 0;
+  inline double lp(double x, double a) { y += a * (x - y); return y; }
+  inline double hp(double x, double a) { y += a * (x - y); return x - y; }
+};
+inline double onePoleA(double hz, double fs) { return 1.0 - std::exp(-kTwoPi * clampv(hz, 1.0, fs * 0.49) / fs); }
+
+// one tuned effect (per note). Its memory is a slice of the voice's pool.
+struct Engine {
+  int type = -1;                 // layout in the pool
+  float* pool = nullptr; int poolN = 0;
+  Ring dl[2], dl2[2], fdn[kFdn], loop[2], shift[2], cloud[2];
+  OnePole lossLp[2], dcHp[2], loopLp[2], fdnLp[kFdn], toneLp[2];
+  double ap[2][4] {};            // stiffness allpass states
+  ModalBank modes;
+  Svf fmt[2][3];
+  double fdnLen[kFdn] {};
+  double shPh[2] {};
+  struct CG { bool on = false; double pos = 0, rate = 1, len = 1, t = 0; float gl = 1, gr = 1; } cg[kCloudGrains];
+  double nextCg = 0;
+  unsigned rng = 1u;
+  // control values (per tick)
+  double P[2] { 100, 100 };      // loop delay (samples) per channel
+  double P2[2] { 50, 50 };
+  double g = 0.9, lossA = 0.5, apA = 0.0, apComp = 0.0, lossComp = 0.0;
+  double fbSign = 1.0, combMix = 0.0;
+  double fdnG[kFdn] {}, fdnA = 0.5, roomTuned = 0.5;
+  double shSemis = 12.0, shFb = 0.5, shLoopMs = 200.0, loopA = 0.5;
+  double cgSize = 0.1, cgSpray = 0.3, cgFb = 0.5, cgOct = 0.0;
+  double fmtG[3] {}, fmtK[3] {}, fmtAmp[3] {};
+  double level = 0.0, f0 = 220.0, width = 0.0;
+  double inGain = 1.0, calib = 1.0, decorA = 0.0, decor[3] {};
+  double inHpA = 0.005, inS1 = 0.0, inS2 = 0.0;   // 2-pole high-pass on the feed of the loop engines
+
+  double rnd() { rng = rng * 1664525u + 1013904223u; return (double) (rng >> 8) / 16777216.0; }
+
+  void layout(int t, double fs) {
+    type = t;
+    std::memset(pool, 0, sizeof(float) * (size_t) poolN);
+    float* p = pool;
+    const int per = (int) (fs / kMinHz) + 16;
+    auto take = [&](Ring& r, int len) { len = std::max(8, len); if (p + len > pool + poolN) len = (int) (pool + poolN - p); r.attach(p, len); p += len; };
+    switch (t) {
+      case FL_E_STRING: case FL_E_VOWEL: take(dl[0], per); take(dl[1], per); break;
+      case FL_E_COMB: take(dl[0], per); take(dl[1], per); take(dl2[0], per / 2 + 16); take(dl2[1], per / 2 + 16); break;
+      case FL_E_ROOM: for (int i = 0; i < kFdn; ++i) take(fdn[i], (int) (kFdnMs[i] * 0.001 * fs * 1.7) + 16); break;
+      case FL_E_SHIMMER:
+        take(dl[0], per); take(dl[1], per);
+        take(loop[0], (int) (0.32 * fs)); take(loop[1], (int) (0.32 * fs));
+        take(shift[0], (int) (0.12 * fs)); take(shift[1], (int) (0.12 * fs));
+        break;
+      case FL_E_CLOUD:
+        take(dl[0], per); take(dl[1], per);
+        take(cloud[0], (int) (0.6 * fs)); take(cloud[1], (int) (0.6 * fs));
+        break;
+      default: break;
+    }
+    clearState();
+  }
+  void clearState() {
+    for (auto* o : { &lossLp[0], &lossLp[1], &dcHp[0], &dcHp[1], &loopLp[0], &loopLp[1], &toneLp[0], &toneLp[1] }) o->y = 0;
+    for (auto& o : fdnLp) o.y = 0;
+    std::memset(ap, 0, sizeof ap);
+    std::memset(decor, 0, sizeof decor);
+    inS1 = inS2 = 0.0;
+    modes.clear();
+    for (auto& ch : fmt) for (auto& q : ch) q.clear();
+    shPh[0] = 0.0; shPh[1] = 0.5;
+    for (auto& c : cg) c.on = false;
+    nextCg = 0;
+  }
+  void clearMemory() { if (pool) std::memset(pool, 0, sizeof(float) * (size_t) poolN); clearState(); }
+};
+
+}  // namespace
+
 struct fl_core {
   double fs = 48000.0;
   int maxBlock = 512;
@@ -473,39 +660,50 @@ struct fl_core {
   double ppq = 0.0, freeBeat = 0.0;
   const WaveBank* bank = nullptr;
 
-  // samples
   Sample builtin[FL_GS_USER];
   std::atomic<Sample*> pending { nullptr };
   std::atomic<Sample*> acked { nullptr };
-  Sample* userAudio = nullptr;     // the one the audio thread uses
-  Sample* userLatest = nullptr;    // the latest one loaded (message thread)
+  Sample* userAudio = nullptr;
+  Sample* userLatest = nullptr;
   struct Retired { Sample* s; double t; };
-  std::vector<Retired> retired;    // message thread only: freed two seconds after the audio thread let go of them
+  std::vector<Retired> retired;
   std::atomic<int> clearRequest { 0 };
 
-  // voices
+  std::vector<float> enginePool;    // FL_MAX_VOICES * FL_ENGINES slices
+  std::vector<float> echoPool;      // FL_MAX_VOICES * 2 channels
+  int engineSlice = 0, echoLen = 0;
+
   struct Voice {
     bool active = false, gate = false, held = false, sustained = false;
     int note = 60; double vel = 0.8; long age = 0;
     double pitch = 60.0, target = 60.0, glideK = 0.0;
-    double ph[FL_OSCS][kMaxUnison] {};
-    double subPh = 0.0;
     Adsr amp, mod;
-    Svf f[2][2];          // [channel][stage]
+    Svf f[2][2];
     double rnd = 0.0, pan = 0.0;
     Lfo lfo[FL_LFOS];
-    // control values (per tick)
-    double inc[FL_OSCS][kMaxUnison] {}, uPanL[FL_OSCS][kMaxUnison] {}, uPanR[FL_OSCS][kMaxUnison] {};
-    int mip[FL_OSCS] {}, fr0[FL_OSCS] {};
-    double frac[FL_OSCS] {}, lvl[FL_OSCS] {}, subInc = 0.0, subLvl = 0.0, noiseLvl = 0.0;
-    double g = 0.1, k = 1.0, drive = 0.0, gainL = 0.5, gainR = 0.5, cutS = -1.0;
-    int ftype = 0, unison[FL_OSCS] {};
-    // VOICE sampler
-    Grain gr[kMaxGrains];
-    double srcPos = 0.0, nextGrain = 0.0, gLvl = 0.0, gRate = 1.0, gPeriodOut = 100.0, gPosMod = 0.0, gSizeMul = 1.0, gSpray = 0.0, gFormant = 1.0;
-    bool gDone = false;
     unsigned noise = 22222u;
     double modDst[FL_DST_COUNT] {};
+    // exciter
+    double t = 0.0;               // seconds since the note started
+    double hitEnv = 0.0, hitK = 0.99, holdEnv = 0.0, holdA = 0.01, holdR = 0.999;
+    double exLp = 0.0, exA = 0.5, exHp = 0.0, malletT = 1e9, malletLen = 10.0;
+    double bowPh = 0.0, bowInc = 0.01, dustRate = 0.0;
+    double wph[kMaxUnison] {}, winc[kMaxUnison] {}, wpanL[kMaxUnison] {}, wpanR[kMaxUnison] {};
+    int wmip = 0, wf0 = 0, wuni = 1; double wfr = 0.0;
+    Grain gr[kMaxGrains];
+    double srcPos = 0.0, nextGrain = 0.0, gRate = 1.0, gPeriodOut = 100.0, gPosMod = 0.0, gFormant = 1.0;
+    bool gDone = false;
+    double exLevel = 1.0, exColor = 0.5, exDry = 0.0, exSustain = 0.0;
+    // engines
+    Engine e[FL_ENGINES];
+    // reverse
+    double swellLen = 1.0, swellAmt = 0.0; bool swellDone = true, hitPending = false;
+    float* echo[2] { nullptr, nullptr }; int echoN = 0, echoW = 0, echoRecLen = 0; double echoRead = -1.0, echoRate = 1.0, echoLvl = 0.0, fwdLvl = 1.0;
+    bool echoArmed = false, echoPlaying = false;
+    // tone
+    double g = 0.1, k = 1.0, cutS = -1.0, drive = 0.0, subPh = 0.0, subInc = 0.0, subLvl = 0.0, gainL = 0.7, gainR = 0.7;
+    int ftype = 0;
+    double quiet = 0.0;           // seconds of silence after the release (ends the voice)
     double lastEnv = 0.0;
   } v[FL_MAX_VOICES];
   long ageCounter = 0;
@@ -514,27 +712,31 @@ struct fl_core {
   double bend = 0.0, wheel = 0.0, touch = 0.0;
   int lastVoice = -1;
   double lastPitch = -1.0;
+  int alt = 0;
 
-  // global modulation
   Lfo lfo[FL_LFOS];
   double lfoVal[FL_LFOS] {};
   double seqVal = 0.0; int seqPos = 0; double seqFreePh = 0.0;
   double globalDst[FL_DST_COUNT] {};
 
-  // FX
   st_core* st = nullptr;
   tc_core* tc = nullptr;
   std::vector<float> busL, busR, stL, stR, fxL, fxR;
   double outGain = 1.0, outTarget = 1.0;
   double peak = 0.0;
   int stStep = -1, stActive = 0;
-  double gPlayPos = 0.0;
+  double exPlayPos = 0.0;
+  // GLUE
+  double gEnv = 0.0, gGr = 0.0, grShown = 0.0;
+  struct Biquad { double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1[2] {}, z2[2] {}; inline double tick(int c, double x) { const double y = b0 * x + z1[c]; z1[c] = b1 * x - a1 * y + z2[c]; z2[c] = b2 * x - a2 * y; return y; } } lowShelf, highShelf;
+  double shelfKey = -99;
 
   double bpm() const {
     if (hasTransport && T.bpm > 0 && std::isfinite(T.bpm)) return clampv(T.bpm, 20.0, 400.0);
     return clampv(fin(P.bpm, 120.0), 20.0, 400.0);
   }
   bool hostSync() const { return hasTransport && T.has_position && T.playing; }
+  double divSeconds(int div) const { return tc_lfo_div_beats(clampv(div, 0, TC_LFO_DIV_COUNT - 1)) * 60.0 / bpm(); }
 
   Sample* sampleFor(int src) {
     if (src >= 0 && src < FL_GS_USER) return &builtin[src];
@@ -568,7 +770,6 @@ struct fl_core {
 
   void updateGlobal(int n) {
     const double b = bpm();
-    // LFO rates may be modulated by global sources (LFOs themselves excluded to avoid loops are fine: last value is used)
     for (int i = 0; i < FL_LFOS; ++i) {
       const double rateMul = std::pow(2.0, clampv(globalDst[FL_DST_LFO1_RATE + i] * 4.0, -8.0, 8.0));
       const double beats = tc_lfo_div_beats(P.lfo_div[i]);
@@ -579,7 +780,6 @@ struct fl_core {
       }
       lfoVal[i] = lfo[i].eval(clampv(P.lfo_shape[i], 0, TC_LFO_SHAPE_COUNT - 1));
     }
-    // sequencer
     const int len = clampv(P.seq_length, 1, FL_SEQ_STEPS);
     const double stepBeats = tc_lfo_div_beats(P.seq_div);
     double pos;
@@ -596,15 +796,25 @@ struct fl_core {
       const double x = (fr - (1.0 - glide)) / glide;
       target = a + (bb - a) * (0.5 - 0.5 * std::cos(kPi * x));
     }
-    const double k = 1.0 - std::exp(-(double) n / (0.003 * fs));
-    seqVal += (target - seqVal) * k;
+    seqVal += (target - seqVal) * (1.0 - std::exp(-(double) n / (0.003 * fs)));
     seqPos = s0;
-    // the global destinations: from the newest voice (or with no voice, from global sources only)
     if (lastVoice >= 0 && v[lastVoice].active) voiceMods(v[lastVoice], globalDst);
-    else { Voice dummy; dummy.mod.v = 0; dummy.vel = 0; dummy.note = 60; voiceMods(dummy, globalDst); }
+    else { Voice* dummy = &scratchVoice; dummy->mod.v = 0; dummy->vel = 0; dummy->note = 60; voiceMods(*dummy, globalDst); }
   }
+  Voice scratchVoice;
 
   // -------------------------------------------------- voices
+  bool isHit(int t) const { return t == FL_EX_BURST || t == FL_EX_MALLET || t == FL_EX_PLUCK; }
+
+  void strike(Voice& vo) {
+    // the hit part of the exciter (re-used by REVERSE > HIT)
+    const double dms = clampv(fin(P.ex_decay_ms, 30.0), 1.0, 2000.0) * (P.ex_type == FL_EX_PLUCK ? 0.25 : 1.0);
+    vo.hitEnv = isHit(P.ex_type) ? 1.0 : 0.35;   // held exciters get a small attack noise too
+    vo.hitK = std::exp(-4.6 / std::max(1.0, dms * 0.001 * fs));
+    vo.malletT = 0.0;
+    vo.malletLen = std::max(2.0, (0.15 + 3.5 * (1.0 - clampv(fin(P.ex_color, 0.5), 0.0, 1.0))) * 0.001 * fs);
+  }
+
   void startVoice(Voice& vo, int note, int vel, bool legato) {
     const bool wasActive = vo.active;
     vo.note = note;
@@ -618,44 +828,61 @@ struct fl_core {
     lastPitch = note;
     vo.age = ++ageCounter;
     vo.gate = true; vo.held = true; vo.sustained = false;
-    if (! (legato && wasActive)) {
-      vo.amp.set(P.amp, fs); vo.mod.set(P.mod, fs);
-      vo.amp.gateOn(); vo.mod.gateOn();
-      vo.noise = vo.noise * 1664525u + 1013904223u;
-      vo.rnd = (double) (vo.noise >> 8) / 16777216.0 * 2.0 - 1.0;
-      static int alt = 0;
-      alt ^= 1;
-      vo.pan = (alt ? 1.0 : -1.0) * clampv(fin(P.spread_voices, 0.0), 0.0, 1.0) * (0.5 + 0.5 * std::abs(vo.rnd));
-      for (int i = 0; i < FL_LFOS; ++i) if (P.lfo_retrig[i]) { vo.lfo[i].ph = 0.0; vo.lfo[i].rng = vo.noise | 1u; vo.lfo[i].b = vo.lfo[i].rnd(); }
-      if (! wasActive) {
-        for (int o = 0; o < FL_OSCS; ++o)
-          for (int u = 0; u < kMaxUnison; ++u) {
-            vo.noise = vo.noise * 1664525u + 1013904223u;
-            vo.ph[o][u] = u == 0 ? 0.0 : (double) (vo.noise >> 8) / 16777216.0;
-          }
-        vo.subPh = 0.0;
-        for (auto& ch : vo.f) for (auto& s : ch) s.clear();
-        vo.cutS = -1.0;
-      }
-      // the sampler starts again from POSITION
-      Sample* s = sampleFor(P.g_source);
-      vo.srcPos = clampv(fin(P.g_pos, 0.0), 0.0, 1.0) * (double) std::max<size_t>(1, s->x.size() - 1);
-      vo.nextGrain = 0.0;
-      vo.gDone = false;
-      if (! wasActive) for (auto& g : vo.gr) g.on = false;
+    if (legato && wasActive) { vo.active = true; return; }
+    vo.amp.set(P.amp, fs); vo.mod.set(P.mod, fs);
+    vo.amp.gateOn(); vo.mod.gateOn();
+    vo.noise = vo.noise * 1664525u + 1013904223u;
+    vo.rnd = (double) (vo.noise >> 8) / 16777216.0 * 2.0 - 1.0;
+    alt ^= 1;
+    vo.pan = (alt ? 1.0 : -1.0) * clampv(fin(P.spread_voices, 0.0), 0.0, 1.0) * (0.5 + 0.5 * std::abs(vo.rnd));
+    for (int i = 0; i < FL_LFOS; ++i) if (P.lfo_retrig[i]) { vo.lfo[i].ph = 0.0; vo.lfo[i].rng = vo.noise | 1u; vo.lfo[i].b = vo.lfo[i].rnd(); }
+    vo.t = 0.0;
+    vo.quiet = 0.0;
+    // engines: a fresh note starts from silence (a re-struck sounding note keeps ringing, like a real string)
+    for (int k = 0; k < FL_ENGINES; ++k) {
+      Engine& e = vo.e[k];
+      const int ty = clampv(P.eng[k].type, 0, FL_E_COUNT - 1);
+      if (e.type != ty) e.layout(ty, fs);
+      else if (! wasActive) e.clearMemory();
+      e.rng = vo.noise ^ (0x51ed27u * (unsigned) (k + 1));
+      e.calib = dbGain(kCalibDb[ty][clampv(P.ex_type, 0, FL_EX_COUNT - 1)]);
     }
+    if (! wasActive) {
+      for (auto& ch : vo.f) for (auto& s : ch) s.clear();
+      vo.cutS = -1.0;
+      vo.exLp = vo.exHp = 0.0;
+      for (int u = 0; u < kMaxUnison; ++u) { vo.noise = vo.noise * 1664525u + 1013904223u; vo.wph[u] = u == 0 ? 0.0 : (double) (vo.noise >> 8) / 16777216.0; }
+      vo.subPh = 0.0;
+      vo.bowPh = 0.0;
+      for (auto& g : vo.gr) g.on = false;
+    }
+    vo.holdEnv = 0.0;
+    Sample* s = sampleFor(P.ex_source);
+    vo.srcPos = clampv(fin(P.ex_pos, 0.0), 0.0, 1.0) * (double) std::max<size_t>(1, s->x.size() - 1);
+    vo.nextGrain = 0.0;
+    vo.gDone = false;
+    // REVERSE
+    vo.swellAmt = clampv(fin(P.rv_swell, 0.0), 0.0, 1.0);
+    vo.swellLen = clampv(divSeconds(P.rv_swell_div), 0.03, 8.0);
+    vo.swellDone = vo.swellAmt <= 0.0;
+    vo.hitPending = ! vo.swellDone && P.rv_hit;
+    vo.echoArmed = clampv(fin(P.rv_echo, 0.0), 0.0, 1.0) > 0.0 && vo.echo[0] != nullptr;
+    vo.echoPlaying = false;
+    vo.echoW = 0;
+    vo.echoRecLen = std::min(vo.echoN, std::max(64, (int) (clampv(divSeconds(P.rv_echo_div), 0.03, 30.0) * fs)));
+    vo.echoRead = -1.0;
+    strike(vo);
     vo.active = true;
   }
 
   void noteOn(int note, int vel) {
     note = clampv(note, 0, 127);
     if (vel <= 0) { noteOff(note); return; }
-    // the held stack (for mono / legato)
     for (int i = 0; i < heldCount; ++i) if (heldStack[i] == note) { std::memmove(&heldStack[i], &heldStack[i + 1], sizeof(int) * (size_t) (heldCount - i - 1)); --heldCount; break; }
     if (heldCount < 128) heldStack[heldCount++] = note;
     if (P.play_mode != FL_PLAY_POLY) {
       Voice& vo = v[0];
-      for (int i = 1; i < FL_MAX_VOICES; ++i) if (v[i].active) { v[i].amp.gateOff(); v[i].mod.gateOff(); v[i].gate = false; }
+      for (int i = 1; i < FL_MAX_VOICES; ++i) if (v[i].active) release(v[i]);
       const bool legato = P.play_mode == FL_PLAY_LEGATO && vo.active && vo.gate;
       startVoice(vo, note, vel, legato);
       lastVoice = 0;
@@ -663,14 +890,14 @@ struct fl_core {
     }
     const int maxV = clampv(P.voices, 1, FL_MAX_VOICES);
     int pick = -1;
-    for (int i = 0; i < maxV; ++i) if (v[i].active && v[i].note == note) { pick = i; break; }   // the same key again
+    for (int i = 0; i < maxV; ++i) if (v[i].active && v[i].note == note && ! v[i].echoPlaying) { pick = i; break; }
     if (pick < 0) for (int i = 0; i < maxV; ++i) if (! v[i].active) { pick = i; break; }
     if (pick < 0) {
-      // steal: the oldest released voice, else the oldest
       long best = -1; long bestAge = 0x7fffffff;
       for (int i = 0; i < maxV; ++i) if (! v[i].gate && v[i].age < bestAge) { bestAge = v[i].age; best = i; }
       if (best < 0) for (int i = 0; i < maxV; ++i) if (v[i].age < bestAge) { bestAge = v[i].age; best = i; }
       pick = (int) best;
+      v[pick].active = false;   // a stolen voice starts clean
     }
     startVoice(v[pick], note, vel, false);
     lastVoice = pick;
@@ -683,11 +910,7 @@ struct fl_core {
     if (P.play_mode != FL_PLAY_POLY) {
       Voice& vo = v[0];
       if (! vo.active || vo.note != note) return;
-      if (heldCount > 0) {   // back to the last held key
-        const bool legato = P.play_mode == FL_PLAY_LEGATO;
-        startVoice(vo, heldStack[heldCount - 1], (int) (vo.vel * 127.0), legato);
-        return;
-      }
+      if (heldCount > 0) { startVoice(vo, heldStack[heldCount - 1], (int) (vo.vel * 127.0), P.play_mode == FL_PLAY_LEGATO); return; }
       if (sustain) { vo.sustained = true; vo.held = false; return; }
       release(vo);
       return;
@@ -704,88 +927,203 @@ struct fl_core {
     if (! on) for (auto& vo : v) if (vo.active && vo.sustained) { vo.sustained = false; release(vo); }
   }
 
-  void voiceControl(Voice& vo) {
+  // -------------------------------------------------- control (every kTick samples)
+  void engineControl(Voice& vo, int k, const double* d, double basePitch) {
+    Engine& e = vo.e[k];
+    const fl_eng& ep = P.eng[k];
+    const int dOff = k == 0 ? 0 : (FL_DST_B_DECAY - FL_DST_A_DECAY);
+    const double decay = clampv(fin(ep.decay, 0.5) + d[FL_DST_A_DECAY + dOff], 0.0, 1.0);
+    const double tone = clampv(fin(ep.tone, 0.5) + d[FL_DST_A_TONE + dOff], 0.0, 1.0);
+    const double shape = clampv(fin(ep.shape, 0.5) + d[FL_DST_A_SHAPE + dOff], 0.0, 1.0);
+    e.level = clampv(fin(ep.level, 0.8) + d[FL_DST_A_LEVEL + dOff], 0.0, 1.0);
+    e.width = clampv(fin(ep.width, 0.3), 0.0, 1.0);
+    const double pst = basePitch + clampv(ep.octave, -3, 3) * 12.0 + clampv(fin(ep.semi, 0.0), -24.0, 24.0) + clampv(fin(ep.fine, 0.0), -100.0, 100.0) * 0.01
+                       + d[FL_DST_A_PITCH + dOff] * 24.0;
+    e.f0 = clampv(midiHz(pst), kMinHz, fs * 0.4);
+    const double t60 = t60Of(decay);
+    const double detC = e.width * 2.5;   // cents between left and right (the rest of the width comes from a phase-scrambled right input)
+    e.decorA = 0.75 * e.width;
+    double fch[2] = { e.f0 * std::pow(2.0, -detC / 2400.0), e.f0 * std::pow(2.0, detC / 2400.0) };
+    // the loops have a huge gain at DC: the feed gets a 12 dB/oct high-pass (below the note) so no pulse charges them with DC
+    e.inHpA = onePoleA(std::min(40.0, 0.5 * e.f0), fs);
+    switch (e.type) {
+      case FL_E_STRING: case FL_E_SHIMMER: case FL_E_CLOUD: {
+        // loss filter: one-pole low-pass in the loop (TONE), stiffness: 4 first-order allpasses (SHAPE, String only)
+        const double lpHz = 300.0 * std::pow(60.0, tone);
+        e.lossA = onePoleA(std::min(lpHz, fs * 0.45), fs);
+        e.apA = e.type == FL_E_STRING ? -0.55 * shape : 0.0;
+        for (int c = 0; c < 2; ++c) {
+          const double per = fs / fch[c];
+          // phase delay of the loop filters at the fundamental (one-pole LP and the allpasses), so the string stays in tune
+          const double w = kTwoPi * fch[c] / fs;
+          const double a = e.lossA;     // y += a (x - y): H = a / (1 - (1-a) z^-1)
+          const double lpPhase = std::atan2((1.0 - a) * std::sin(w), 1.0 - (1.0 - a) * std::cos(w));
+          double apPhase = 0.0;
+          if (e.apA != 0.0) {   // H = (a + z^-1) / (1 + a z^-1)
+            const double aa = e.apA;
+            const double ph = -std::atan2(std::sin(w), aa + std::cos(w)) + std::atan2(aa * std::sin(w), 1.0 + aa * std::cos(w));
+            apPhase = -4.0 * ph;
+          }
+          e.P[c] = std::max(2.0, per - lpPhase / w - apPhase / w);
+        }
+        const double perAvg = fs / e.f0;
+        e.g = std::min(0.99995, loopGain(perAvg, e.type == FL_E_STRING ? t60 : std::min(t60, 3.0), fs));
+        if (e.type == FL_E_SHIMMER) {
+          static const double iv[6] = { -12, 5, 7, 12, 19, 24 };
+          e.shSemis = iv[clampv((int) std::lround(shape * 5.0), 0, 5)];
+          e.shFb = 0.25 + 0.7 * decay;
+          e.shLoopMs = 140.0 + 160.0 * decay;
+          e.loopA = onePoleA(1500.0 * std::pow(8.0, tone), fs);
+          e.g = std::min(0.9995, loopGain(perAvg, 0.6 + 1.5 * decay, fs));
+        }
+        if (e.type == FL_E_CLOUD) {
+          e.cgSize = (0.03 + 0.25 * shape) * fs;
+          e.cgSpray = 0.2 + 0.8 * shape;
+          e.cgFb = 0.4 + 0.58 * decay;
+          e.cgOct = shape;
+          e.g = std::min(0.9995, loopGain(perAvg, 0.4 + 0.8 * decay, fs));
+        }
+        e.inGain = e.type == FL_E_STRING ? 0.9 : 0.6;
+        break;
+      }
+      case FL_E_COMB: {
+        e.lossA = onePoleA(std::min(fs * 0.45, 800.0 * std::pow(25.0, tone)), fs);
+        for (int c = 0; c < 2; ++c) {
+          const double w = kTwoPi * fch[c] / fs, a = e.lossA;
+          const double lpPhase = std::atan2((1.0 - a) * std::sin(w), 1.0 - (1.0 - a) * std::cos(w));
+          e.P[c] = std::max(2.0, fs / fch[c] - lpPhase / w);
+          e.P2[c] = std::max(2.0, fs / fch[c] * 0.5);
+        }
+        e.g = std::min(0.9995, loopGain(fs / e.f0, std::min(t60, 12.0), fs));
+        e.combMix = shape;
+        e.inGain = 0.35;
+        break;
+      }
+      case FL_E_VOWEL: {
+        for (int c = 0; c < 2; ++c) {
+          const double per = fs / fch[c];
+          const double w = kTwoPi * fch[c] / fs;
+          e.lossA = onePoleA(2500.0 + 9000.0 * tone, fs);
+          const double a = e.lossA;
+          const double lpPhase = std::atan2((1.0 - a) * std::sin(w), 1.0 - (1.0 - a) * std::cos(w));
+          e.P[c] = std::max(2.0, per - lpPhase / w);
+        }
+        e.g = std::min(0.9995, loopGain(fs / e.f0, std::min(t60, 8.0), fs));
+        const double s = shape * 4.0; const int v0 = std::min(3, (int) s); const double fr = s - v0;
+        for (int j = 0; j < 3; ++j) {
+          const double f = std::exp(std::log(kVowel[v0][j]) + (std::log(kVowel[v0 + 1][j]) - std::log(kVowel[v0][j])) * fr);
+          e.fmtG[j] = std::tan(kPi * std::min(f, fs * 0.45) / fs);
+          e.fmtK[j] = 1.0 / (4.0 + 10.0 * tone) * (j == 0 ? 1.4 : 1.0);   // 1/Q
+          e.fmtAmp[j] = j == 0 ? 1.0 : (j == 1 ? 0.7 : 0.45);
+        }
+        e.inGain = 0.5;
+        break;
+      }
+      case FL_E_BODY: {
+        e.modes.set(e.f0, fs, t60, tone, shape, e.width, -1, 60.0);
+        e.inGain = 0.5;
+        break;
+      }
+      case FL_E_ROOM: {
+        const double size = 0.55 + 1.1 * decay;
+        for (int i = 0; i < kFdn; ++i) {
+          e.fdnLen[i] = kFdnMs[i] * 0.001 * fs * size;
+          e.fdnG[i] = loopGain(e.fdnLen[i], std::max(0.2, t60), fs);
+        }
+        e.fdnA = onePoleA(1200.0 * std::pow(12.0, tone), fs);
+        e.roomTuned = shape;
+        e.modes.set(e.f0, fs, std::min(6.0, 0.3 + t60 * 0.4), 0.3 + 0.6 * tone, 0.0, e.width, 0, 6.0);
+        e.inGain = 0.5;
+        break;
+      }
+      default: e.level = 0.0; break;
+    }
+  }
+
+  void voiceControl(Voice& vo, double dt) {
     double d[FL_DST_COUNT];
     voiceMods(vo, d);
     std::memcpy(vo.modDst, d, sizeof d);
-    // pitch
     vo.pitch += (vo.target - vo.pitch) * vo.glideK;
     const double bendSt = bend * clampv(P.bend_range, 0, 24);
     const double basePitch = vo.pitch + bendSt + d[FL_DST_PITCH] * 24.0;
-    for (int o = 0; o < FL_OSCS; ++o) {
-      const fl_osc& oc = P.osc[o];
-      const double pst = basePitch + clampv(oc.octave, -3, 3) * 12.0 + clampv(fin(oc.semi, 0), -24.0, 24.0) + clampv(fin(oc.fine, 0), -100.0, 100.0) * 0.01
-                         + d[o == 0 ? FL_DST_O1_PITCH : FL_DST_O2_PITCH] * 24.0;
-      const double f0 = midiHz(clampv(pst, -24.0, 150.0));
-      const int uni = clampv(oc.unison, 1, kMaxUnison);
-      vo.unison[o] = oc.on ? uni : 0;
-      const double det = clampv(fin(oc.detune, 0.0) + d[FL_DST_DETUNE], 0.0, 1.0) * 60.0;   // cents between the outer voices
-      const double spread = clampv(fin(oc.spread, 0.0), 0.0, 1.0);
+    // exciter
+    vo.exLevel = clampv(fin(P.ex_level, 0.8) + d[FL_DST_EX_LEVEL], 0.0, 1.0);
+    vo.exColor = clampv(fin(P.ex_color, 0.5) + d[FL_DST_EX_COLOR], 0.0, 1.0);
+    vo.exDry = clampv(fin(P.ex_dry, 0.0) + d[FL_DST_EX_DRY], 0.0, 1.0);
+    vo.exSustain = clampv(fin(P.ex_sustain, 0.0) + d[FL_DST_EX_SUSTAIN], 0.0, 1.0);
+    vo.exA = onePoleA(150.0 * std::pow(120.0, vo.exColor), fs);
+    const double f0 = clampv(midiHz(basePitch), kMinHz, fs * 0.45);
+    vo.bowInc = f0 / fs;
+    vo.dustRate = (2.0 + 400.0 * std::pow(clampv(fin(P.ex_density, 0.3), 0.0, 1.0), 2.0)) / fs;
+    const double fadeMs = clampv(fin(P.ex_decay_ms, 30.0), 1.0, 2000.0);
+    vo.holdA = 1.0 - std::exp(-4.6 / std::max(1.0, fadeMs * 0.001 * fs));
+    vo.holdR = std::exp(-4.6 / std::max(1.0, std::max(30.0, fadeMs) * 0.001 * fs));
+    if (P.ex_type == FL_EX_WAVE) {
+      const int uni = clampv(P.ex_unison, 1, kMaxUnison);
+      vo.wuni = uni;
+      const double det = clampv(fin(P.ex_detune, 0.2), 0.0, 1.0) * 50.0;
       const double norm = 1.0 / std::sqrt((double) uni);
       double maxInc = 0.0;
       for (int u = 0; u < uni; ++u) {
-        const double x = uni == 1 ? 0.0 : (2.0 * u / (uni - 1) - 1.0);   // -1..1
-        const double cents = det * 0.5 * x;
-        vo.inc[o][u] = f0 * std::pow(2.0, cents / 1200.0) / fs;
-        maxInc = std::max(maxInc, vo.inc[o][u]);
-        const double pan = clampv(x * spread + vo.pan, -1.0, 1.0);
-        vo.uPanL[o][u] = norm * std::cos((pan + 1.0) * kPi * 0.25) * 1.41421356;
-        vo.uPanR[o][u] = norm * std::sin((pan + 1.0) * kPi * 0.25) * 1.41421356;
+        const double x = uni == 1 ? 0.0 : (2.0 * u / (uni - 1) - 1.0);
+        vo.winc[u] = f0 * std::pow(2.0, det * 0.5 * x / 1200.0) / fs;
+        maxInc = std::max(maxInc, vo.winc[u]);
+        const double pan = clampv(x * 0.8, -1.0, 1.0);
+        vo.wpanL[u] = norm * std::cos((pan + 1.0) * kPi * 0.25) * 1.41421356;
+        vo.wpanR[u] = norm * std::sin((pan + 1.0) * kPi * 0.25) * 1.41421356;
       }
-      // mip: the highest harmonic must stay below Nyquist
       const double hmax = 0.5 / std::max(1e-9, maxInc);
       int m = 0;
       while (m < kMips - 1 && (double) (kHarm >> m) > hmax) ++m;
-      vo.mip[o] = m;
-      const double pos = clampv(fin(oc.pos, 0.0) + d[o == 0 ? FL_DST_O1_POS : FL_DST_O2_POS], 0.0, 1.0) * (FL_FRAMES - 1);
-      vo.fr0[o] = std::min(FL_FRAMES - 2, (int) pos);
-      vo.frac[o] = pos - vo.fr0[o];
-      vo.lvl[o] = clampv(fin(oc.level, 0.0) + d[o == 0 ? FL_DST_O1_LEVEL : FL_DST_O2_LEVEL], 0.0, 1.0);
+      vo.wmip = m;
+      const double pos = clampv(fin(P.ex_wave_pos, 0.0), 0.0, 1.0) * (FL_FRAMES - 1);
+      vo.wf0 = std::min(FL_FRAMES - 2, (int) pos);
+      vo.wfr = pos - vo.wf0;
     }
-    vo.subInc = midiHz(clampv(basePitch + clampv(P.osc[0].octave, -3, 3) * 12.0 - 12.0, -24.0, 150.0)) / fs;
-    vo.subLvl = clampv(fin(P.sub, 0.0) + d[FL_DST_SUB], 0.0, 1.0);
-    vo.noiseLvl = clampv(fin(P.noise, 0.0) + d[FL_DST_NOISE], 0.0, 1.0);
+    if (P.ex_type == FL_EX_VOICE || P.ex_type == FL_EX_GRAINS) {
+      vo.gPosMod = d[FL_DST_EX_POS];
+      vo.gFormant = clampv(fin(P.ex_formant, 1.0), 0.0, 1.0);
+      vo.gPeriodOut = fs / f0;
+      Sample* s = sampleFor(P.ex_source);
+      vo.gRate = std::pow(2.0, (clampv(basePitch, 0.0, 140.0) - s->root) / 12.0);
+    }
+    // engines
+    for (int k = 0; k < FL_ENGINES; ++k) engineControl(vo, k, d, basePitch);
+    // reverse
+    vo.echoLvl = clampv(fin(P.rv_echo, 0.0) + d[FL_DST_ECHO], 0.0, 1.0);
+    vo.fwdLvl = vo.echoArmed || vo.echoPlaying ? clampv(fin(P.rv_dry, 1.0), 0.0, 1.0) : 1.0;
+    vo.swellAmt = clampv(fin(P.rv_swell, 0.0) + d[FL_DST_SWELL], 0.0, 1.0);
     // filter
     double cutOct = std::log2(clampv(fin(P.f_cutoff, 20000.0), 20.0, 20000.0));
     cutOct += clampv(fin(P.f_env, 0.0), -1.0, 1.0) * 6.0 * vo.mod.v;
     cutOct += clampv(fin(P.f_key, 0.0), 0.0, 1.0) * (vo.pitch - 60.0) / 12.0;
-    cutOct += clampv(fin(P.f_vel, 0.0), 0.0, 1.0) * 3.0 * (vo.vel - 0.7);
     cutOct += d[FL_DST_CUTOFF] * 6.0;
     cutOct = clampv(cutOct, std::log2(20.0), std::log2(std::min(20000.0, fs * 0.45)));
     if (vo.cutS < 0) vo.cutS = cutOct;
     vo.cutS += (cutOct - vo.cutS) * 0.5;
-    const double fc = std::pow(2.0, vo.cutS);
-    vo.g = std::tan(kPi * std::min(fc, fs * 0.45) / fs);
+    vo.g = std::tan(kPi * std::min(std::pow(2.0, vo.cutS), fs * 0.45) / fs);
     const double reso = clampv(fin(P.f_reso, 0.0) + d[FL_DST_RESO], 0.0, 1.0);
     vo.ftype = clampv(P.f_type, 0, FL_F_COUNT - 1);
-    vo.k = 2.0 - 1.96 * reso * (vo.ftype == FL_F_LP24 ? 0.92 : 1.0);
-    vo.drive = clampv(fin(P.f_drive, 0.0) + d[FL_DST_DRIVE], 0.0, 1.0);
-    // amp and pan
-    const double velAmp = 1.0 - clampv(fin(P.vel_amp, 0.7), 0.0, 1.0) * (1.0 - vo.vel);
+    vo.k = 2.0 - 1.9 * reso * (vo.ftype == FL_F_LP24 ? 0.9 : 1.0);
+    vo.drive = clampv(fin(P.drive, 0.0) + d[FL_DST_DRIVE], 0.0, 1.0);
+    vo.subInc = clampv(midiHz(basePitch - 12.0), 10.0, fs * 0.2) / fs;
+    vo.subLvl = clampv(fin(P.sub, 0.0) + d[FL_DST_SUB], 0.0, 1.0);
+    const double velAmp = 1.0 - clampv(fin(P.vel_amp, 0.6), 0.0, 1.0) * (1.0 - vo.vel);
     const double amp = std::max(0.0, 1.0 + d[FL_DST_AMP]) * velAmp;
-    const double pan = clampv(d[FL_DST_PAN], -1.0, 1.0);
+    const double pan = clampv(vo.pan + d[FL_DST_PAN], -1.0, 1.0);
     vo.gainL = amp * std::cos((pan + 1.0) * kPi * 0.25) * 1.41421356;
     vo.gainR = amp * std::sin((pan + 1.0) * kPi * 0.25) * 1.41421356;
-    // VOICE sampler
-    vo.gLvl = P.g_on ? clampv(fin(P.g_level, 0.0) + d[FL_DST_G_LEVEL], 0.0, 1.0) : 0.0;
-    vo.gPosMod = d[FL_DST_G_POS];
-    vo.gSizeMul = std::pow(2.0, clampv(d[FL_DST_G_SIZE] * 3.0, -6.0, 6.0));
-    vo.gSpray = clampv(fin(P.g_spray, 0.0) + d[FL_DST_G_SPRAY], 0.0, 1.0);
-    vo.gFormant = clampv(fin(P.g_formant, 1.0) + d[FL_DST_G_FORMANT], 0.0, 1.0);
-    const double gNote = clampv(basePitch, 0.0, 140.0);
-    vo.gPeriodOut = fs / midiHz(gNote);
-    Sample* s = sampleFor(P.g_source);
-    vo.gRate = std::pow(2.0, (gNote - s->root) / 12.0);   // pitch ratio against the sample's own pitch
-    // per-voice LFOs (retrigger)
     for (int i = 0; i < FL_LFOS; ++i)
       if (P.lfo_retrig[i]) {
         const double beats = tc_lfo_div_beats(P.lfo_div[i]);
         const double hz = P.lfo_sync[i] ? bpm() / 60.0 / beats : clampv(fin(P.lfo_hz[i], 1.0), 0.01, 30.0);
-        vo.lfo[i].advance(hz * std::pow(2.0, clampv(globalDst[FL_DST_LFO1_RATE + i] * 4.0, -8.0, 8.0)) * kTick / fs);
+        vo.lfo[i].advance(hz * std::pow(2.0, clampv(globalDst[FL_DST_LFO1_RATE + i] * 4.0, -8.0, 8.0)) * dt);
       }
   }
 
   inline double rnd01(Voice& vo) { vo.noise = vo.noise * 1664525u + 1013904223u; return (double) (vo.noise >> 8) / 16777216.0; }
+  inline double rndBi(Voice& vo) { return rnd01(vo) * 2.0 - 1.0; }
 
   void spawnGrain(Voice& vo, Sample* s) {
     const long n = (long) s->x.size();
@@ -795,13 +1133,11 @@ struct fl_core {
     if (! g) return;
     const double total = (double) n;
     double pos = vo.srcPos + vo.gPosMod * total;
-    const bool cloud = P.g_mode == FL_G_CLOUD;
-    pos += (rnd01(vo) * 2.0 - 1.0) * vo.gSpray * (cloud ? 0.4 : 0.05) * fs;
-    if (P.g_loop) { pos = std::fmod(pos, total); if (pos < 0) pos += total; }
-    else pos = clampv(pos, 0.0, total - 1.0);
-    const double shift = std::pow(2.0, clampv(fin(P.g_shift, 0.0), -24.0, 24.0) / 12.0);
+    const bool cloud = P.ex_type == FL_EX_GRAINS;
+    const double spray = cloud ? 0.15 + 0.6 * clampv(fin(P.ex_density, 0.3), 0.0, 1.0) : 0.02;
+    pos += rndBi(vo) * spray * (cloud ? 0.4 : 0.05) * fs;
+    pos = std::fmod(pos, total); if (pos < 0) pos += total;
     if (! cloud) {
-      // PSOLA: the grain is two periods around the pitch mark nearest the read position
       const auto& mk = s->marks;
       if (mk.empty()) return;
       auto it = std::lower_bound(mk.begin(), mk.end(), pos);
@@ -809,148 +1145,387 @@ struct fl_core {
       if (i >= mk.size()) i = mk.size() - 1;
       if (i > 0 && std::abs(mk[i - 1] - pos) < std::abs(mk[i] - pos)) --i;
       const double per = s->period[i];
-      // FORMANT 1: the grain plays at its own speed (the vowel stays), 0: the grain follows the pitch (chipmunk)
-      const double rate = std::pow(vo.gRate, 1.0 - vo.gFormant) * shift;
+      const double rate = std::pow(vo.gRate, 1.0 - vo.gFormant);
       g->len = 2.0 * per;
       g->pos = mk[i] - per;
       g->rate = clampv(rate, 0.125, 8.0);
       g->t = 0.0;
       const double outLen = g->len / g->rate;
       const double gain = clampv(2.0 * vo.gPeriodOut / outLen, 0.05, 1.5);
-      const double pan = (rnd01(vo) * 2.0 - 1.0) * vo.gSpray * 0.5;
-      g->gl = (float) (gain * (1.0 - std::max(0.0, pan)));
-      g->gr = (float) (gain * (1.0 + std::min(0.0, pan)));
+      g->gl = g->gr = (float) gain;
       g->on = true;
       vo.nextGrain += vo.gPeriodOut;
     } else {
-      const double size = clampv(fin(P.g_size_ms, 80.0), 20.0, 400.0) * vo.gSizeMul;
-      g->len = clampv(size * 0.001 * fs, 64.0, fs * 1.5);
-      const double jitter = std::pow(2.0, (rnd01(vo) * 2.0 - 1.0) * vo.gSpray * 0.25 / 12.0);
-      g->rate = clampv(vo.gRate * shift * jitter, 0.0625, 8.0);
+      g->len = clampv((0.04 + 0.12 * rnd01(vo)) * fs, 64.0, fs * 1.0);
+      const double jitter = std::pow(2.0, rndBi(vo) * 0.12 / 12.0);
+      g->rate = clampv(vo.gRate * jitter, 0.0625, 8.0);
       g->pos = pos - g->len * 0.5;
       g->t = 0.0;
-      const double outLen = g->len / g->rate;
-      const double pan = (rnd01(vo) * 2.0 - 1.0) * (0.3 + 0.7 * vo.gSpray);
-      g->gl = (float) (0.55 * (1.0 - std::max(0.0, pan)));
-      g->gr = (float) (0.55 * (1.0 + std::min(0.0, pan)));
+      const double pan = rndBi(vo) * 0.8;
+      g->gl = (float) (0.5 * (1.0 - std::max(0.0, pan)));
+      g->gr = (float) (0.5 * (1.0 + std::min(0.0, pan)));
       g->on = true;
-      vo.nextGrain += outLen * 0.25 * (0.6 + 0.8 * rnd01(vo));
+      const double dens = 0.2 + 0.8 * clampv(fin(P.ex_density, 0.3), 0.0, 1.0);
+      vo.nextGrain += g->len / g->rate * (0.5 / (1.0 + 3.0 * dens)) * (0.6 + 0.8 * rnd01(vo));
     }
   }
 
-  void renderVoice(Voice& vo, float* L, float* R, int n) {
-    const WaveBank& wb = *bank;
-    Sample* s = sampleFor(P.g_source);
-    const long sn = (long) s->x.size();
-    const double speed = clampv(fin(P.g_speed, 1.0), -2.0, 4.0);
-    for (int i0 = 0; i0 < n; i0 += kTick) {
-      const int m = std::min(kTick, n - i0);
-      voiceControl(vo);
-      const float* tb[FL_OSCS][2];
-      for (int o = 0; o < FL_OSCS; ++o) {
-        const int w = clampv(P.osc[o].wave, 0, FL_W_COUNT - 1);
-        tb[o][0] = wb.table(w, vo.fr0[o], vo.mip[o]);
-        tb[o][1] = wb.table(w, vo.fr0[o] + 1, vo.mip[o]);
+  // the exciter: returns the mono feed for the engines, and the stereo dry signal
+  inline double exciter(Voice& vo, double& dl, double& dr, Sample* s, long sn, double speed) {
+    double x = 0.0;
+    const int ty = P.ex_type;
+    // held level (follows the key, fades in over DECAY, out over DECAY or at least 30 ms)
+    const double holdTarget = vo.gate ? vo.exSustain : 0.0;
+    vo.holdEnv += (holdTarget - vo.holdEnv) * (holdTarget > vo.holdEnv ? vo.holdA : (1.0 - vo.holdR));
+    const double hit = vo.hitEnv;
+    vo.hitEnv *= vo.hitK;
+    switch (ty) {
+      case FL_EX_BURST: case FL_EX_PLUCK:
+        x = rndBi(vo) * (hit + vo.holdEnv * 0.5);
+        break;
+      case FL_EX_MALLET: {
+        double m = 0.0;
+        if (vo.malletT < vo.malletLen) { m = std::sin(kPi * vo.malletT / vo.malletLen); m = m * m * 2.5; vo.malletT += 1.0; }
+        x = m + rndBi(vo) * (hit * 0.25 * vo.exColor + vo.holdEnv * 0.3);
+        break;
       }
-      const bool lp = vo.ftype == FL_F_LP12 || vo.ftype == FL_F_LP24;
-      const double driveG = 1.0 + vo.drive * 9.0, driveN = 1.0 / std::tanh(std::min(3.0, driveG * 0.5) + 1e-9) * 0.5;
-      for (int i = i0; i < i0 + m; ++i) {
-        double sl = 0.0, sr = 0.0;
-        for (int o = 0; o < FL_OSCS; ++o) {
-          if (vo.unison[o] == 0 || vo.lvl[o] <= 0.0) continue;
-          const float* a = tb[o][0]; const float* b = tb[o][1];
-          const double fr = vo.frac[o];
-          double ol = 0.0, orr = 0.0;
-          for (int u = 0; u < vo.unison[o]; ++u) {
-            double& ph = vo.ph[o][u];
-            const double p = ph * kTable;
-            const int idx = (int) p; const double t = p - idx;
-            const double sa = a[idx] + (a[idx + 1] - a[idx]) * t;
-            const double sb = b[idx] + (b[idx + 1] - b[idx]) * t;
-            const double x = sa + (sb - sa) * fr;
-            ol += x * vo.uPanL[o][u]; orr += x * vo.uPanR[o][u];
-            ph += vo.inc[o][u];
-            if (ph >= 1.0) ph -= 1.0;
-          }
-          sl += ol * vo.lvl[o]; sr += orr * vo.lvl[o];
+      case FL_EX_BREATH:
+        x = rndBi(vo) * (vo.holdEnv + hit * 0.2);
+        break;
+      case FL_EX_BOW: {
+        vo.bowPh += vo.bowInc * (1.0 + 0.003 * rndBi(vo));
+        if (vo.bowPh >= 1.0) vo.bowPh -= 1.0;
+        const double slip = vo.bowPh < 0.12 ? std::sin(kPi * vo.bowPh / 0.12) : 0.0;
+        x = (slip * 1.6 - 0.2 + rndBi(vo) * 0.35) * vo.holdEnv + rndBi(vo) * hit * 0.15;
+        break;
+      }
+      case FL_EX_DUST: {
+        double imp = 0.0;
+        if (rnd01(vo) < vo.dustRate) imp = rndBi(vo) * 4.0;
+        x = imp * (vo.holdEnv + 0.15) + rndBi(vo) * hit * 0.6;
+        break;
+      }
+      case FL_EX_WAVE: {
+        const WaveBank& wb = *bank;
+        const int w = clampv(P.ex_wave, 0, FL_W_COUNT - 1);
+        const float* a = wb.table(w, vo.wf0, vo.wmip);
+        const float* b = wb.table(w, vo.wf0 + 1, vo.wmip);
+        double ol = 0.0, orr = 0.0;
+        for (int u = 0; u < vo.wuni; ++u) {
+          double& ph = vo.wph[u];
+          const double p = ph * kTable;
+          const int idx = (int) p; const double t = p - idx;
+          const double sa = a[idx] + (a[idx + 1] - a[idx]) * t;
+          const double sb = b[idx] + (b[idx + 1] - b[idx]) * t;
+          const double y = sa + (sb - sa) * vo.wfr;
+          ol += y * vo.wpanL[u]; orr += y * vo.wpanR[u];
+          ph += vo.winc[u]; if (ph >= 1.0) ph -= 1.0;
         }
-        if (vo.subLvl > 0.0) {
-          const double x = std::sin(kTwoPi * vo.subPh) * vo.subLvl;
-          sl += x; sr += x;
-        }
-        vo.subPh += vo.subInc; if (vo.subPh >= 1.0) vo.subPh -= 1.0;
-        if (vo.noiseLvl > 0.0) {
-          vo.noise = vo.noise * 1664525u + 1013904223u;
-          const double x = ((double) (vo.noise >> 8) / 16777216.0 * 2.0 - 1.0) * vo.noiseLvl * 0.5;
-          sl += x; sr += x;
-        }
-        // VOICE sampler
-        if (vo.gLvl > 0.0 && sn > 64) {
+        x = (ol + orr) * 0.5 * vo.holdEnv * 0.7;
+        dl += ol * vo.holdEnv * 0.7; dr += orr * vo.holdEnv * 0.7;
+        break;
+      }
+      case FL_EX_VOICE: case FL_EX_GRAINS: {
+        if (sn > 64) {
           if (! vo.gDone) {
             vo.nextGrain -= 1.0;
             int guard = 0;
             while (vo.nextGrain <= 0.0 && guard++ < 4) { const double before = vo.nextGrain; spawnGrain(vo, s); if (vo.nextGrain == before) { vo.nextGrain += vo.gPeriodOut; break; } }
             vo.srcPos += speed;
-            if (P.g_loop) {
-              const double start = clampv(fin(P.g_pos, 0.0), 0.0, 0.98) * (double) sn;
-              if (vo.srcPos >= sn - 1) vo.srcPos = start + std::fmod(vo.srcPos - start, std::max(64.0, (double) sn - 1 - start));
-              if (vo.srcPos < 0) vo.srcPos += (double) sn - 1;
-            } else if (vo.srcPos >= sn - 1 || vo.srcPos < 0) vo.gDone = true;
+            const double start = clampv(fin(P.ex_pos, 0.0), 0.0, 0.98) * (double) sn;
+            if (vo.srcPos >= sn - 1) vo.srcPos = start + std::fmod(vo.srcPos - start, std::max(64.0, (double) sn - 1 - start));
+            if (vo.srcPos < 0) vo.srcPos += (double) sn - 1;
           }
           double gl = 0.0, gr = 0.0;
           for (auto& g : vo.gr) {
             if (! g.on) continue;
             const double w = 0.5 - 0.5 * std::cos(kTwoPi * g.t / g.len);
-            double p = g.pos + g.t;
+            const double p = g.pos + g.t;
             if (p >= 0 && p < sn - 1) {
               const long ip = (long) p; const double fr = p - ip;
-              const double x = (s->x[(size_t) ip] + (s->x[(size_t) ip + 1] - s->x[(size_t) ip]) * fr) * w;
-              gl += x * g.gl; gr += x * g.gr;
+              const double y = (s->x[(size_t) ip] + (s->x[(size_t) ip + 1] - s->x[(size_t) ip]) * fr) * w;
+              gl += y * g.gl; gr += y * g.gr;
             }
             g.t += g.rate;
             if (g.t >= g.len) g.on = false;
           }
-          sl += gl * vo.gLvl * 1.6; sr += gr * vo.gLvl * 1.6;
+          gl *= vo.holdEnv * 1.4; gr *= vo.holdEnv * 1.4;
+          x = (gl + gr) * 0.5;
+          dl += gl; dr += gr;
         }
-        // filter (with drive)
-        double xl = sl, xr = sr;
-        if (vo.drive > 0.001) { xl = std::tanh(xl * driveG * 0.5) * driveN * 2.0; xr = std::tanh(xr * driveG * 0.5) * driveN * 2.0; }
+        break;
+      }
+      default: break;
+    }
+    // COLOR: a one-pole low-pass (dark > bright), and no DC
+    if (ty != FL_EX_WAVE && ty != FL_EX_VOICE && ty != FL_EX_GRAINS) {
+      vo.exLp += vo.exA * (x - vo.exLp);
+      x = vo.exLp * (0.6 + 0.8 * (1.0 - vo.exColor));
+      dl += x; dr += x;
+    }
+    vo.exHp += 0.002 * (x - vo.exHp);
+    return x - vo.exHp;
+  }
+
+  // one engine, one sample: x = mono feed; adds to L/R
+  inline void runEngine(Engine& e, double x, double& L, double& R) {
+    x *= e.inGain * e.calib;
+    if (e.type != FL_E_ROOM && e.type != FL_E_BODY) {
+      e.inS1 += e.inHpA * (x - e.inS1); x -= e.inS1;
+      e.inS2 += e.inHpA * (x - e.inS2); x -= e.inS2;
+    }
+    // the right channel hears a phase-scrambled copy (3 allpasses): wide, but no beating in mono
+    double xr = x;
+    for (int j = 0; j < 3; ++j) { const double a = e.decorA * (j == 1 ? -1.0 : 1.0); const double o = a * xr + e.decor[j]; e.decor[j] = xr - a * o; xr = o; }
+    const double xin[2] = { x, xr };
+    double ol = 0.0, orr = 0.0;
+    switch (e.type) {
+      case FL_E_STRING: {
+        for (int c = 0; c < 2; ++c) {
+          double y = e.dl[c].read(e.P[c]);
+          y = e.lossLp[c].lp(y, e.lossA);
+          if (e.apA != 0.0)
+            for (int j = 0; j < 4; ++j) { const double o = e.apA * y + e.ap[c][j]; e.ap[c][j] = y - e.apA * o; y = o; }
+          const double in = xin[c] + e.g * y;
+          e.dl[c].write(softClip(in * 0.5) * 2.0);
+          (c == 0 ? ol : orr) = y;
+        }
+        break;
+      }
+      case FL_E_COMB: {
+        for (int c = 0; c < 2; ++c) {
+          const double y1 = e.dl[c].read(e.P[c]);
+          const double y2 = e.dl2[c].read(e.P2[c]);
+          e.dl[c].write(softClip((xin[c] + e.g * e.lossLp[c].lp(y1, e.lossA)) * 0.5) * 2.0);
+          e.dl2[c].write(softClip((xin[c] - e.g * y2) * 0.5) * 2.0);
+          (c == 0 ? ol : orr) = y1 * (1.0 - e.combMix) + y2 * e.combMix;
+        }
+        break;
+      }
+      case FL_E_VOWEL: {
+        for (int c = 0; c < 2; ++c) {
+          double y = e.dl[c].read(e.P[c]);
+          y = e.lossLp[c].lp(y, e.lossA);
+          e.dl[c].write(softClip((xin[c] + e.g * y) * 0.5) * 2.0);
+          double sum = 0.0;
+          for (int j = 0; j < 3; ++j) {
+            double lp, bp, hp;
+            e.fmt[c][j].tick(y, e.fmtG[j], e.fmtK[j], lp, bp, hp);
+            sum += bp * e.fmtAmp[j];
+          }
+          (c == 0 ? ol : orr) = sum * 1.2;
+        }
+        break;
+      }
+      case FL_E_BODY: {
+        e.modes.tick(x, ol, orr);
+        break;
+      }
+      case FL_E_ROOM: {
+        // the note rings in a bank of harmonic resonators, and that tone is spread through an 8-line FDN room (Hadamard, damped).
+        // SHAPE: 0 = a wide wash with the tone inside it, 1 = the clear singing tone with a little room
+        double ml = 0.0, mr = 0.0;
+        e.modes.tick(x, ml, mr);
+        double y[kFdn];
+        for (int i = 0; i < kFdn; ++i) y[i] = e.fdnLp[i].lp(e.fdn[i].read(e.fdnLen[i]), e.fdnA) * e.fdnG[i];
+        for (int h = 1; h < kFdn; h <<= 1)
+          for (int i = 0; i < kFdn; i += h << 1)
+            for (int j = i; j < i + h; ++j) { const double a = y[j], b = y[j + h]; y[j] = a + b; y[j + h] = a - b; }
+        const double nrm = 0.35355339;   // 1/sqrt(8)
+        const double feed = (ml + mr) * 0.5 + x * 0.02 * (1.0 - e.roomTuned);
+        for (int i = 0; i < kFdn; ++i) e.fdn[i].write(softClip(y[i] * nrm + feed * kFdnIn[i]));
+        const double washL = (y[0] - y[2] + y[4] - y[6]) * nrm * 0.5, washR = (y[1] - y[3] + y[5] - y[7]) * nrm * 0.5;
+        const double wet = 1.3 - 0.8 * e.roomTuned, dry = 0.25 + 0.75 * e.roomTuned;
+        ol = ml * dry + washL * wet;
+        orr = mr * dry + washR * wet;
+        break;
+      }
+      case FL_E_SHIMMER: {
+        // a tuned string into a pitch-shifting feedback delay
+        const double ratio = std::pow(2.0, e.shSemis / 12.0);
+        const double win = 0.08 * fs;   // shifter window
+        for (int c = 0; c < 2; ++c) {
+          double y = e.dl[c].read(e.P[c]);
+          y = e.lossLp[c].lp(y, e.lossA);
+          e.dl[c].write(softClip((xin[c] + e.g * y) * 0.5) * 2.0);
+          // loop: delay > pitch shift (two taps crossfading) > damping > back
+          const double loopOut = e.loop[c].read(std::min((double) e.loop[c].n - 4.0, e.shLoopMs * 0.001 * fs * (c == 0 ? 1.0 : 1.21)));
+          e.shift[c].write(loopOut);
+          double& ph = e.shPh[c];
+          ph += (1.0 - ratio) / win;
+          ph -= std::floor(ph);
+          const double ph2 = ph + 0.5 - std::floor(ph + 0.5);
+          const double s1 = e.shift[c].read(2.0 + ph * win), s2 = e.shift[c].read(2.0 + ph2 * win);
+          const double w1 = std::sin(kPi * ph), w2 = std::sin(kPi * ph2);
+          double shifted = s1 * w1 * w1 + s2 * w2 * w2;
+          shifted = e.loopLp[c].lp(shifted, e.loopA);
+          e.loop[c].write(softClip((y * 0.5 + shifted * e.shFb) * 0.7) / 0.7);
+          (c == 0 ? ol : orr) = y * 0.45 + loopOut * 0.9;
+        }
+        break;
+      }
+      case FL_E_CLOUD: {
+        // a tuned resonance written into a grain buffer; grains (with octave/spray) read it back and feed it (freeze)
+        double res[2];
+        for (int c = 0; c < 2; ++c) {
+          double y = e.dl[c].read(e.P[c]);
+          y = e.lossLp[c].lp(y, e.lossA);
+          e.dl[c].write(softClip((xin[c] + e.g * y) * 0.5) * 2.0);
+          res[c] = y;
+        }
+        double gl = 0.0, gr = 0.0;
+        e.nextCg -= 1.0;
+        if (e.nextCg <= 0.0) {
+          for (auto& q : e.cg) if (! q.on) {
+            q.on = true;
+            q.len = e.cgSize * (0.6 + 0.8 * e.rnd());
+            const double oct = e.rnd() < e.cgOct * 0.5 ? (e.rnd() < 0.7 ? 2.0 : 0.5) : 1.0;
+            q.rate = oct * std::pow(2.0, (e.rnd() * 2.0 - 1.0) * 0.1 / 12.0);
+            const double back = q.len * q.rate + 8.0 + e.rnd() * e.cgSpray * ((double) e.cloud[0].n * 0.8 - q.len * q.rate);
+            q.pos = std::min((double) e.cloud[0].n - 8.0, back);
+            q.t = 0.0;
+            const double pan = (e.rnd() * 2.0 - 1.0) * (0.3 + 0.7 * e.width);
+            q.gl = (float) (1.0 - std::max(0.0, pan)); q.gr = (float) (1.0 + std::min(0.0, pan));
+            break;
+          }
+          e.nextCg += e.cgSize * 0.22 * (0.5 + e.rnd());
+        }
+        for (auto& q : e.cg) {
+          if (! q.on) continue;
+          const double w = std::sin(kPi * q.t / q.len);
+          const double d = q.pos - q.t * q.rate + q.t;   // reading back in time, the buffer moves on by one each sample
+          const double a = e.cloud[0].read(std::max(2.0, d)), b = e.cloud[1].read(std::max(2.0, d));
+          gl += a * w * w * q.gl; gr += b * w * w * q.gr;
+          q.t += 1.0;
+          if (q.t >= q.len) q.on = false;
+        }
+        gl *= 0.45; gr *= 0.45;
+        e.cloud[0].write(softClip(res[0] + gl * e.cgFb));
+        e.cloud[1].write(softClip(res[1] + gr * e.cgFb));
+        ol = res[0] * 0.3 + gl * 1.3; orr = res[1] * 0.3 + gr * 1.3;
+        break;
+      }
+      default: break;
+    }
+    e.dcHp[0].y += 0.0015 * (ol - e.dcHp[0].y); ol -= e.dcHp[0].y;
+    e.dcHp[1].y += 0.0015 * (orr - e.dcHp[1].y); orr -= e.dcHp[1].y;
+    L += ol * e.level; R += orr * e.level;
+  }
+
+  void renderVoice(Voice& vo, float* L, float* R, int n) {
+    Sample* s = sampleFor(P.ex_source);
+    const long sn = (long) s->x.size();
+    const double speed = clampv(fin(P.ex_speed, 1.0), -2.0, 4.0);
+    const bool serial = P.eng_route == FL_ER_SERIAL;
+    const double bFeed = clampv(fin(P.b_feed, 0.0), 0.0, 1.0);
+    const double dt = 1.0 / fs;
+    for (int i0 = 0; i0 < n; i0 += kTick) {
+      const int m = std::min(kTick, n - i0);
+      voiceControl(vo, kTick * dt);
+      const double driveG = 1.0 + vo.drive * 7.0, driveN = 1.0 / std::tanh(driveG * 0.5);
+      for (int i = i0; i < i0 + m; ++i) {
+        // REVERSE > SWELL: rises like reversed audio, cuts at the beat; with HIT the note strikes forward there
+        double swellG = 1.0;
+        if (! vo.swellDone) {
+          if (vo.t < vo.swellLen) {
+            const double u = vo.t / vo.swellLen;
+            swellG = 1.0 - vo.swellAmt + vo.swellAmt * u * u * u;
+          } else {
+            vo.swellDone = true;
+            if (vo.hitPending) {
+              vo.hitPending = false;
+              for (auto& e : vo.e) e.clearMemory();
+              strike(vo);
+            }
+          }
+        }
+        double dl = 0.0, dr = 0.0;
+        const double x = exciter(vo, dl, dr, s, sn, speed) * vo.exLevel;
+        double el = 0.0, er = 0.0;
+        if (serial) {
+          double al = 0.0, ar = 0.0;
+          runEngine(vo.e[0], x, al, ar);
+          runEngine(vo.e[1], (al + ar) * 0.5 + x * bFeed, el, er);
+          el += al; er += ar;
+        } else {
+          runEngine(vo.e[0], x, el, er);
+          runEngine(vo.e[1], x, el, er);
+        }
+        double sl = el + dl * vo.exDry * 0.6, sr = er + dr * vo.exDry * 0.6;
+        sl *= swellG; sr *= swellG;
+        // filter
         double outL, outR;
         {
           double lpv, bpv, hpv;
-          vo.f[0][0].tick(xl, vo.g, vo.k, lpv, bpv, hpv);
+          vo.f[0][0].tick(sl, vo.g, vo.k, lpv, bpv, hpv);
           switch (vo.ftype) {
             case FL_F_LP12: outL = lpv; break;
             case FL_F_LP24: { double l2, b2, h2; vo.f[0][1].tick(lpv, vo.g, 1.0 + (vo.k - 1.0) * 0.4 + 0.4, l2, b2, h2); outL = l2; break; }
-            case FL_F_BP: outL = bpv * vo.k * 0.5 + bpv * 0.5; break;
-            case FL_F_HP: outL = hpv; break;
-            default: outL = xl - vo.k * bpv; break;
+            case FL_F_BP: outL = bpv * (0.5 + vo.k * 0.5); break;
+            default: outL = hpv; break;
           }
-          vo.f[1][0].tick(xr, vo.g, vo.k, lpv, bpv, hpv);
+          vo.f[1][0].tick(sr, vo.g, vo.k, lpv, bpv, hpv);
           switch (vo.ftype) {
             case FL_F_LP12: outR = lpv; break;
             case FL_F_LP24: { double l2, b2, h2; vo.f[1][1].tick(lpv, vo.g, 1.0 + (vo.k - 1.0) * 0.4 + 0.4, l2, b2, h2); outR = l2; break; }
-            case FL_F_BP: outR = bpv * vo.k * 0.5 + bpv * 0.5; break;
-            case FL_F_HP: outR = hpv; break;
-            default: outR = xr - vo.k * bpv; break;
+            case FL_F_BP: outR = bpv * (0.5 + vo.k * 0.5); break;
+            default: outR = hpv; break;
           }
         }
-        (void) lp;
+        // sub (under the filter), drive
+        const double sub = std::sin(kTwoPi * vo.subPh) * vo.subLvl * 0.5 * swellG;
+        vo.subPh += vo.subInc; if (vo.subPh >= 1.0) vo.subPh -= 1.0;
+        outL += sub; outR += sub;
+        if (vo.drive > 0.001) {
+          outL = std::tanh(outL * driveG * 0.5 + 0.08 * vo.drive) * driveN - std::tanh(0.08 * vo.drive) * driveN;
+          outR = std::tanh(outR * driveG * 0.5 + 0.08 * vo.drive) * driveN - std::tanh(0.08 * vo.drive) * driveN;
+        }
         const double env = vo.amp.next();
         vo.mod.next();
-        const double g = env * 0.356;   // 0.1.1: +5 dB (presets land near -13 dB, closer to Logic's own instruments)
-        L[i] += (float) (outL * g * vo.gainL);
-        R[i] += (float) (outR * g * vo.gainR);
+        double fl = outL * env * 0.5 * vo.gainL, fr = outR * env * 0.5 * vo.gainR;
+        // REVERSE > ECHO: record the note, then play it back reversed
+        double rl = 0.0, rr = 0.0;
+        if (vo.echoArmed) {
+          if (vo.echoW < vo.echoRecLen) { vo.echo[0][vo.echoW] = (float) fl; vo.echo[1][vo.echoW] = (float) fr; ++vo.echoW; }
+          if (vo.echoW >= vo.echoRecLen) {
+            vo.echoArmed = false; vo.echoPlaying = true;
+            vo.echoRead = (double) vo.echoRecLen - 1.0;
+            vo.echoRate = P.rv_pitch == FL_RP_OCT_UP ? 2.0 : (P.rv_pitch == FL_RP_OCT_DOWN ? 0.5 : 1.0);
+          }
+        }
+        if (vo.echoPlaying) {
+          const int ip = (int) vo.echoRead; const double frc = vo.echoRead - ip;
+          if (ip >= 1) {
+            const double edge = std::min(1.0, std::min(vo.echoRead, (double) vo.echoRecLen - vo.echoRead) / (0.006 * fs));
+            rl = (vo.echo[0][ip - 1] * frc + vo.echo[0][ip] * (1.0 - frc)) * edge;
+            rr = (vo.echo[1][ip - 1] * frc + vo.echo[1][ip] * (1.0 - frc)) * edge;
+            vo.echoRead -= vo.echoRate;
+          } else vo.echoPlaying = false;
+        }
+        const double outl = fl * vo.fwdLvl + rl * vo.echoLvl * 1.3, outr = fr * vo.fwdLvl + rr * vo.echoLvl * 1.3;
+        L[i] += (float) outl;
+        R[i] += (float) outr;
+        vo.t += dt;
         vo.lastEnv = env;
+        // ends when quiet after the release (and no reverse echo is waiting)
+        if (! vo.gate && std::abs(outl) + std::abs(outr) < 2e-5) vo.quiet += dt; else vo.quiet = 0.0;
       }
-      if (vo.amp.st == Adsr::Idle) {
+      const bool envDone = vo.amp.st == Adsr::Idle;
+      if ((envDone || vo.quiet > 0.4) && ! vo.echoArmed && ! vo.echoPlaying) {
         vo.active = false;
         for (auto& ch : vo.f) for (auto& q : ch) q.clear();
         break;
       }
     }
-    if (sn > 0) gPlayPos = clampv(vo.srcPos / (double) sn, 0.0, 1.0);
+    if (sn > 0) exPlayPos = clampv(vo.srcPos / (double) sn, 0.0, 1.0);
     for (auto& ch : vo.f) for (auto& q : ch) { if (! std::isfinite(q.ic1) || ! std::isfinite(q.ic2)) q.clear(); }
+    for (auto& e : vo.e) {
+      bool bad = false;
+      for (auto& q : e.modes.m) if (! std::isfinite(q.yr) || ! std::isfinite(q.yi)) bad = true;
+      for (auto& o : e.lossLp) if (! std::isfinite(o.y)) bad = true;
+      for (auto& o : e.fdnLp) if (! std::isfinite(o.y)) bad = true;
+      if (bad) e.clearMemory();
+    }
   }
 
   // -------------------------------------------------- FX
@@ -983,14 +1558,13 @@ struct fl_core {
     for (int s = 0; s < TC_SLOTS; ++s) {
       tp.slot[s] = P.fx[s];
       tp.slot[s].type = clampv(P.fx[s].type, 0, TC_T_COUNT - 1);
-      tp.slot[s].p[0] = clampv(P.fx[s].p[0] + globalDst[FL_DST_FX1_P1 + s * 3], 0.0, 1.0);
-      tp.slot[s].p[1] = clampv(P.fx[s].p[1] + globalDst[FL_DST_FX1_P2 + s * 3], 0.0, 1.0);
-      tp.slot[s].mix = clampv(P.fx[s].mix + globalDst[FL_DST_FX1_MIX + s * 3], 0.0, 1.0);
+      tp.slot[s].p[0] = clampv(P.fx[s].p[0] + globalDst[FL_DST_FX1_P1 + s * 2], 0.0, 1.0);
+      tp.slot[s].mix = clampv(P.fx[s].mix + globalDst[FL_DST_FX1_MIX + s * 2], 0.0, 1.0);
     }
     tp.routing = clampv(P.fx_routing, 0, TC_ROUTE_COUNT - 1);
     tp.mix = clampv(fin(P.fx_mix, 0.3) + globalDst[FL_DST_FX_MIX], 0.0, 1.0);
     tp.feedback = clampv(fin(P.fx_feedback, 0.0) + globalDst[FL_DST_FX_FEEDBACK], 0.0, 1.0);
-    tp.width = clampv(fin(P.fx_width, 0.5) + globalDst[FL_DST_FX_WIDTH], 0.0, 1.0);
+    tp.width = clampv(fin(P.fx_width, 0.5), 0.0, 1.0);
     tp.low_cut_hz = clampv(fin(P.fx_lowcut, 20.0), 20.0, 1000.0);
     tp.high_cut_hz = clampv(fin(P.fx_highcut, 20000.0), 1000.0, 20000.0);
     tp.duck = 0.0;
@@ -1002,11 +1576,37 @@ struct fl_core {
     tc_set_params(tc, &tp);
   }
 
+  void setShelves() {
+    const double body = clampv(fin(P.body, 0.0), -1.0, 1.0), air = clampv(fin(P.air, 0.0), -1.0, 1.0);
+    const double key = body * 3.0 + air * 7.0 + fs;
+    if (key == shelfKey) return;
+    shelfKey = key;
+    auto shelf = [&](Biquad& q, double f, double db, bool low) {
+      const double A = std::pow(10.0, db / 40.0), w = kTwoPi * f / fs, cw = std::cos(w), sw = std::sin(w);
+      const double alpha = sw / 2.0 * std::sqrt(2.0), sA = 2.0 * std::sqrt(A) * alpha;
+      double b0, b1, b2, a0, a1, a2;
+      if (low) {
+        b0 = A * ((A + 1) - (A - 1) * cw + sA); b1 = 2 * A * ((A - 1) - (A + 1) * cw); b2 = A * ((A + 1) - (A - 1) * cw - sA);
+        a0 = (A + 1) + (A - 1) * cw + sA; a1 = -2 * ((A - 1) + (A + 1) * cw); a2 = (A + 1) + (A - 1) * cw - sA;
+      } else {
+        b0 = A * ((A + 1) + (A - 1) * cw + sA); b1 = -2 * A * ((A - 1) + (A + 1) * cw); b2 = A * ((A + 1) + (A - 1) * cw - sA);
+        a0 = (A + 1) - (A - 1) * cw + sA; a1 = 2 * ((A - 1) - (A + 1) * cw); a2 = (A + 1) - (A - 1) * cw - sA;
+      }
+      q.b0 = b0 / a0; q.b1 = b1 / a0; q.b2 = b2 / a0; q.a1 = a1 / a0; q.a2 = a2 / a0;
+    };
+    shelf(lowShelf, 140.0, body * 6.0, true);
+    shelf(highShelf, std::min(9000.0, fs * 0.4), air * 6.0, false);
+  }
+
   void process(float* const* out, int n) {
-    // the newest sample from the message thread
     if (clearRequest.exchange(0)) { userAudio = nullptr; acked.store(nullptr); }
     if (Sample* p = pending.exchange(nullptr)) { userAudio = p; acked.store(p); }
     outTarget = dbGain(clampv(fin(P.output_db, 0.0), -24.0, 12.0) + clampv(fin(P.volume_db, 0.0), -24.0, 18.0));
+    setShelves();
+    const double glueAmt = clampv(fin(P.glue, 0.0) + globalDst[FL_DST_GLUE], 0.0, 1.0);
+    const double width = clampv(fin(P.width, 0.5), 0.0, 1.0) * 2.0;
+    const double atk = std::exp(-1.0 / (0.008 * fs)), rel = std::exp(-1.0 / (0.18 * fs));
+    const double ratio = 1.0 + 3.0 * glueAmt, thr = dbGain(-20.0), satG = 1.0 + 1.5 * glueAmt;
     int done = 0;
     while (done < n) {
       const int m = std::min({ 64, n - done, maxBlock });
@@ -1022,19 +1622,35 @@ struct fl_core {
       float* fo[2] = { fxL.data(), fxR.data() };
       tc_process(tc, fin2, fo, m);
       for (int i = 0; i < m; ++i) {
+        double l = fxL[(size_t) i], r = fxR[(size_t) i];
+        // GLUE: body / air shelves, a gentle compressor and saturation, width
+        l = highShelf.tick(0, lowShelf.tick(0, l)); r = highShelf.tick(1, lowShelf.tick(1, r));
+        if (glueAmt > 0.0) {
+          const double lvl = std::max(std::abs(l), std::abs(r));
+          gEnv = lvl > gEnv ? atk * gEnv + (1 - atk) * lvl : rel * gEnv + (1 - rel) * lvl;
+          double gr = 1.0;
+          if (gEnv > thr) gr = std::pow(gEnv / thr, 1.0 / ratio - 1.0);
+          const double makeup = 1.0 + 0.6 * glueAmt;
+          l *= gr * makeup; r *= gr * makeup;
+          gGr = std::min(gGr, 20.0 * std::log10(std::max(1e-6, gr)));
+          l = std::tanh(l * satG) / satG * (1.0 + 0.1 * glueAmt);
+          r = std::tanh(r * satG) / satG * (1.0 + 0.1 * glueAmt);
+        }
+        const double mid = (l + r) * 0.5, side = (l - r) * 0.5 * width;
+        l = mid + side; r = mid - side;
         outGain += (outTarget - outGain) * 0.002;
-        double l = fxL[(size_t) i] * outGain, r = fxR[(size_t) i] * outGain;
+        l *= outGain; r *= outGain;
         if (! std::isfinite(l)) l = 0.0;
         if (! std::isfinite(r)) r = 0.0;
-        // soft safety above -1 dBFS
         auto soft = [](double x) { const double t = 0.89; const double a = std::abs(x); return a <= t ? x : std::copysign(t + (1.0 - t) * std::tanh((a - t) / (1.0 - t)), x); };
         l = soft(l); r = soft(r);
         peak = std::max(peak, std::max(std::abs(l), std::abs(r)));
         out[0][done + i] = (float) l;
         out[1][done + i] = (float) r;
       }
+      for (int c = 0; c < 2; ++c) for (auto* q : { &lowShelf, &highShelf }) { if (! std::isfinite(q->z1[c]) || ! std::isfinite(q->z2[c])) q->z1[c] = q->z2[c] = 0.0; }
+      if (! std::isfinite(gEnv)) gEnv = 0.0;
       done += m;
-      // the clock
       if (hostSync()) ppq += m / fs * bpm() / 60.0;
       else freeBeat += m / fs * bpm() / 60.0;
     }
@@ -1046,58 +1662,71 @@ struct fl_core {
 
 // ------------------------------------------------------------------ names
 namespace {
+const char* const kExNames[FL_EX_COUNT] = { "Burst", "Mallet", "Pluck", "Breath", "Bow", "Dust", "Wave", "Voice", "Grains" };
+const char* const kEngNames[FL_E_COUNT] = { "Off", "Room", "String", "Body", "Shimmer", "Cloud", "Vowel", "Comb" };
+const char* const kEngShape[FL_E_COUNT] = { "-", "Tuned", "Stiff", "Material", "Interval", "Size", "Vowel", "Hollow" };
 const char* const kWaveNames[FL_W_COUNT] = { "Basic", "Pulse", "Super", "Vocal", "Choir", "Glass", "Organ", "FM", "Sync", "Hollow", "Digital", "Bell" };
-const char* const kFilterNames[FL_F_COUNT] = { "LP 12", "LP 24", "Band", "HP", "Notch" };
+const char* const kFilterNames[FL_F_COUNT] = { "LP 12", "LP 24", "Band", "HP" };
 const char* const kSrcNames[FL_SRC_COUNT] = { "-", "LFO 1", "LFO 2", "Mod env", "Velocity", "Key", "Mod wheel", "Aftertouch", "Random",
                                               "Sequencer", "Macro 1", "Macro 2", "Macro 3", "Macro 4" };
-const char* const kDstNames[FL_DST_COUNT] = { "-", "Osc 1 position", "Osc 1 pitch", "Osc 1 level", "Osc 2 position", "Osc 2 pitch", "Osc 2 level",
-  "Unison detune", "Sub level", "Noise level", "Voice position", "Voice formant", "Voice grain size", "Voice spray", "Voice level",
-  "Filter cutoff", "Filter reso", "Filter drive", "Amp (level)", "Pan", "Pitch (all)", "LFO 1 rate", "LFO 2 rate",
-  "Stutter mix", "FX mix", "FX feedback", "FX width",
-  "FX 1 knob 1", "FX 1 knob 2", "FX 1 mix", "FX 2 knob 1", "FX 2 knob 2", "FX 2 mix",
-  "FX 3 knob 1", "FX 3 knob 2", "FX 3 mix", "FX 4 knob 1", "FX 4 knob 2", "FX 4 mix" };
+const char* const kDstNames[FL_DST_COUNT] = { "-",
+  "Excite color", "Excite level", "Excite dry", "Excite sustain", "Excite position",
+  "A ring", "A tone", "A shape", "A level", "A pitch",
+  "B ring", "B tone", "B shape", "B level", "B pitch",
+  "Reverse swell", "Reverse echo",
+  "Filter cutoff", "Filter reso", "Drive", "Sub", "Amp (level)", "Pan", "Pitch (all)",
+  "LFO 1 rate", "LFO 2 rate",
+  "Stutter mix", "Space mix", "Space feedback",
+  "Space 1 knob 1", "Space 1 mix", "Space 2 knob 1", "Space 2 mix", "Space 3 knob 1", "Space 3 mix", "Space 4 knob 1", "Space 4 mix",
+  "Glue" };
 const char* const kGsNames[FL_GS_COUNT] = { "Aah (built-in)", "Ooh (built-in)", "Eeh (built-in)", "Choir (built-in)", "Whisper (built-in)",
                                             "Glass (built-in)", "Your sample" };
 const char* const kPlayNames[FL_PLAY_COUNT] = { "Poly", "Mono", "Legato" };
+const char* const kRevPitch[FL_RP_COUNT] = { "Same pitch", "Octave up", "Octave down" };
 }
 
 extern "C" {
 
+const char* fl_exciter_name(int t) { return kExNames[clampv(t, 0, FL_EX_COUNT - 1)]; }
+const char* fl_engine_name(int t) { return kEngNames[clampv(t, 0, FL_E_COUNT - 1)]; }
+const char* fl_engine_shape_name(int t) { return kEngShape[clampv(t, 0, FL_E_COUNT - 1)]; }
 const char* fl_wave_name(int w) { return kWaveNames[clampv(w, 0, FL_W_COUNT - 1)]; }
 const char* fl_filter_name(int t) { return kFilterNames[clampv(t, 0, FL_F_COUNT - 1)]; }
 const char* fl_src_name(int s) { return kSrcNames[clampv(s, 0, FL_SRC_COUNT - 1)]; }
 const char* fl_dst_name(int d) { return kDstNames[clampv(d, 0, FL_DST_COUNT - 1)]; }
 const char* fl_grain_source_name(int s) { return kGsNames[clampv(s, 0, FL_GS_COUNT - 1)]; }
 const char* fl_play_mode_name(int m) { return kPlayNames[clampv(m, 0, FL_PLAY_COUNT - 1)]; }
+const char* fl_rev_pitch_name(int p) { return kRevPitch[clampv(p, 0, FL_RP_COUNT - 1)]; }
 
 void fl_default_params(fl_params* p) {
   if (! p) return;
   std::memset(p, 0, sizeof *p);
-  p->osc[0] = { 1, FL_W_BASIC, 0.66, 0, 0.0, 0.0, 0.8, 1, 0.2, 0.5 };
-  p->osc[1] = { 0, FL_W_BASIC, 0.66, 0, 7.0, 0.0, 0.5, 1, 0.2, 0.5 };
-  p->sub = 0.0; p->noise = 0.0;
-  p->g_on = 0; p->g_source = FL_GS_AAH; p->g_mode = FL_G_VOICE; p->g_level = 0.8; p->g_pos = 0.3; p->g_speed = 0.0;
-  p->g_formant = 1.0; p->g_shift = 0.0; p->g_size_ms = 90.0; p->g_spray = 0.1; p->g_loop = 1;
-  p->f_type = FL_F_LP24; p->f_cutoff = 6000.0; p->f_reso = 0.15; p->f_drive = 0.0; p->f_env = 0.2; p->f_key = 0.5; p->f_vel = 0.2;
-  p->amp = { 5.0, 300.0, 0.8, 350.0 };
-  p->mod = { 5.0, 600.0, 0.3, 500.0 };
+  p->ex_type = FL_EX_BURST; p->ex_level = 0.8; p->ex_color = 0.6; p->ex_decay_ms = 25.0; p->ex_sustain = 0.0; p->ex_density = 0.3;
+  p->ex_dry = 0.0; p->ex_wave = FL_W_SUPERSAW; p->ex_wave_pos = 0.0; p->ex_unison = 3; p->ex_detune = 0.25;
+  p->ex_source = FL_GS_AAH; p->ex_pos = 0.3; p->ex_speed = 0.0; p->ex_formant = 1.0;
+  p->eng[0] = { FL_E_STRING, 0, 0.0, 0.0, 0.8, 0.55, 0.55, 0.1, 0.35 };
+  p->eng[1] = { FL_E_OFF, 0, 0.0, 0.0, 0.6, 0.6, 0.5, 0.5, 0.5 };
+  p->eng_route = FL_ER_PARALLEL; p->b_feed = 0.3;
+  p->rv_swell = 0.0; p->rv_swell_div = 3; p->rv_hit = 1;
+  p->rv_echo = 0.0; p->rv_echo_div = 5; p->rv_pitch = FL_RP_SAME; p->rv_dry = 1.0;
+  p->f_type = FL_F_LP12; p->f_cutoff = 20000.0; p->f_reso = 0.1; p->f_env = 0.0; p->f_key = 0.0;
+  p->drive = 0.0; p->sub = 0.0;
+  p->amp = { 2.0, 600.0, 1.0, 1500.0 };
+  p->mod = { 5.0, 600.0, 0.3, 600.0 };
   p->vel_amp = 0.6;
-  p->play_mode = FL_PLAY_POLY; p->voices = 12; p->glide_ms = 0.0; p->bend_range = 2; p->spread_voices = 0.2;
-  for (int i = 0; i < FL_LFOS; ++i) { p->lfo_shape[i] = TC_LFO_SINE; p->lfo_sync[i] = 0; p->lfo_hz[i] = i ? 0.2 : 5.0; p->lfo_div[i] = 7; p->lfo_retrig[i] = 0; }
-  for (int i = 0; i < FL_SEQ_STEPS; ++i) p->seq_step[i] = (i & 1) ? -0.5 : 0.8;
-  p->seq_length = 16; p->seq_div = 9; p->seq_glide = 0.0;
-  p->route[0] = { FL_SRC_MODWHEEL, FL_DST_O1_PITCH, 0.0 };
-  for (int i = 0; i < FL_ROUTES; ++i) if (i > 0) p->route[i] = { 0, 0, 0.0 };
-  p->route[0] = { FL_SRC_LFO1, FL_DST_PITCH, 0.0 };
+  p->play_mode = FL_PLAY_POLY; p->voices = 10; p->glide_ms = 0.0; p->bend_range = 2; p->spread_voices = 0.3;
+  for (int i = 0; i < FL_LFOS; ++i) { p->lfo_shape[i] = TC_LFO_SINE; p->lfo_hz[i] = i == 0 ? 5.0 : 0.3; p->lfo_div[i] = 5; }
+  p->seq_length = 16; p->seq_div = 9;
+  for (int i = 0; i < FL_SEQ_STEPS; ++i) p->seq_step[i] = (i % 2) ? -0.5 : 0.5;
   p->st_on = 0; p->st_hold = 0; p->st_mix = 1.0;
-  for (int i = 0; i < FL_ST_STEPS; ++i) p->st_steps[i] = 0;
-  p->st_rate_a = ST_RATE_16; p->st_rate_b = ST_RATE_16; p->st_ramp = ST_RAMP_4; p->st_pitch = 0.0; p->st_gate = 1.0; p->st_reverse = 0; p->st_hold_rate = ST_RATE_16;
+  p->st_rate_a = ST_RATE_16; p->st_rate_b = ST_RATE_32; p->st_ramp = ST_RAMP_4; p->st_pitch = 0.0; p->st_gate = 0.6;
+  p->st_reverse = ST_REVERSE_OFF; p->st_hold_rate = ST_RATE_16;
   for (int s = 0; s < TC_SLOTS; ++s) tc_default_slot(TC_T_OFF, &p->fx[s]);
-  tc_default_slot(TC_T_DELAY, &p->fx[0]);
-  tc_default_slot(TC_T_REVERB, &p->fx[1]);
-  p->fx_routing = TC_ROUTE_SERIAL; p->fx_mix = 0.3; p->fx_feedback = 0.0; p->fx_width = 0.5; p->fx_lowcut = 60.0; p->fx_highcut = 18000.0;
+  tc_default_slot(TC_T_REVERB, &p->fx[0]);
+  p->fx_routing = TC_ROUTE_SERIAL; p->fx_mix = 0.3; p->fx_feedback = 0.0; p->fx_width = 0.6; p->fx_lowcut = 60.0; p->fx_highcut = 16000.0;
   p->fx_freeze = 0; p->fx_on = 1;
-  p->output_db = 0.0; p->bpm = 120.0;
+  p->glue = 0.3; p->body = 0.2; p->air = 0.1; p->width = 0.55;
+  p->output_db = 0.0; p->volume_db = 0.0; p->bpm = 120.0;
 }
 
 fl_core* fl_create(double sample_rate, int max_block) {
@@ -1110,6 +1739,24 @@ fl_core* fl_create(double sample_rate, int max_block) {
     c->bank = &waveBank();
     for (int i = 0; i < FL_GS_USER; ++i) makeBuiltin(c->builtin[i], i, sample_rate);
     for (auto* b : { &c->busL, &c->busR, &c->stL, &c->stR, &c->fxL, &c->fxR }) b->assign(64, 0.f);
+    // engine memory: the largest layout (Cloud: a string + 0.6 s stereo; Shimmer: a string + 0.32 s loop + 0.12 s shifter)
+    const int per = (int) (sample_rate / kMinHz) + 16;
+    int need = 0;
+    need = std::max(need, 2 * per + 2 * ((int) (0.6 * sample_rate) + 8));
+    need = std::max(need, 2 * per + 2 * ((int) (0.32 * sample_rate) + 8) + 2 * ((int) (0.12 * sample_rate) + 8));
+    { int room = 0; for (double ms : kFdnMs) room += (int) (ms * 0.001 * sample_rate * 1.7) + 24; need = std::max(need, room); }
+    need = std::max(need, 2 * per + 2 * (per / 2 + 24));
+    c->engineSlice = need;
+    c->enginePool.assign((size_t) need * FL_MAX_VOICES * FL_ENGINES, 0.f);
+    c->echoLen = (int) (2.0 * sample_rate);
+    c->echoPool.assign((size_t) c->echoLen * 2 * FL_MAX_VOICES, 0.f);
+    for (int i = 0; i < FL_MAX_VOICES; ++i) {
+      auto& vo = c->v[i];
+      for (int k = 0; k < FL_ENGINES; ++k) { vo.e[k].pool = c->enginePool.data() + (size_t) need * (size_t) (i * FL_ENGINES + k); vo.e[k].poolN = need; vo.e[k].type = -1; }
+      vo.echo[0] = c->echoPool.data() + (size_t) c->echoLen * (size_t) (i * 2);
+      vo.echo[1] = vo.echo[0] + c->echoLen;
+      vo.echoN = c->echoLen;
+    }
     c->st = st_create(sample_rate, 2);
     c->tc = tc_create(sample_rate, 64, 2);
     if (! c->st || ! c->tc) { fl_destroy(c); return nullptr; }
@@ -1135,8 +1782,16 @@ void fl_destroy(fl_core* c) {
 
 void fl_reset(fl_core* c) {
   if (! c) return;
-  for (auto& vo : c->v) { vo.active = false; vo.gate = false; vo.amp.st = Adsr::Idle; vo.amp.v = 0; vo.mod.v = 0; for (auto& ch : vo.f) for (auto& q : ch) q.clear(); for (auto& g : vo.gr) g.on = false; }
+  for (auto& vo : c->v) {
+    vo.active = false; vo.gate = false; vo.amp.st = Adsr::Idle; vo.amp.v = 0; vo.mod.v = 0;
+    for (auto& ch : vo.f) for (auto& q : ch) q.clear();
+    for (auto& g : vo.gr) g.on = false;
+    for (auto& e : vo.e) if (e.type >= 0) e.clearMemory();
+    vo.echoArmed = vo.echoPlaying = false;
+  }
   c->heldCount = 0; c->sustain = false; c->lastVoice = -1; c->lastPitch = -1.0;
+  c->gEnv = 0.0;
+  for (auto* q : { &c->lowShelf, &c->highShelf }) for (int ch = 0; ch < 2; ++ch) q->z1[ch] = q->z2[ch] = 0.0;
   st_reset(c->st);
   tc_reset(c->tc);
   c->outGain = c->outTarget;
@@ -1159,8 +1814,8 @@ void fl_note_on(fl_core* c, int note, int velocity) { if (c) c->noteOn(note, vel
 void fl_note_off(fl_core* c, int note) { if (c) c->noteOff(clampv(note, 0, 127)); }
 void fl_all_notes_off(fl_core* c) {
   if (! c) return;
-  c->heldCount = 0; c->sustain = false;
-  for (auto& vo : c->v) if (vo.active) c->release(vo);
+  c->heldCount = 0;
+  for (auto& vo : c->v) if (vo.active) { vo.sustained = false; c->release(vo); }
 }
 void fl_pitch_bend(fl_core* c, double v) { if (c) c->bend = clampv(fin(v, 0.0), -1.0, 1.0); }
 void fl_mod_wheel(fl_core* c, double v) { if (c) c->wheel = clampv(fin(v, 0.0), 0.0, 1.0); }
@@ -1175,7 +1830,9 @@ void fl_process(fl_core* c, float* const* out, int n) {
 void fl_get_state(fl_core* c, fl_state* s) {
   if (! c || ! s) return;
   std::memset(s, 0, sizeof *s);
-  for (const auto& vo : c->v) if (vo.active) ++s->active_voices;
+  int n = 0;
+  for (auto& vo : c->v) if (vo.active) ++n;
+  s->active_voices = n;
   for (int i = 0; i < FL_LFOS; ++i) s->lfo[i] = c->lfoVal[i];
   s->seq_pos = c->seqPos; s->seq = c->seqVal;
   s->peak_out = c->peak; c->peak = 0.0;
@@ -1186,7 +1843,8 @@ void fl_get_state(fl_core* c, fl_state* s) {
   Sample* u = c->acked.load();
   s->user_sample = u ? 1 : 0;
   s->user_root = u ? u->root : 0.0;
-  s->g_play_pos = c->gPlayPos;
+  s->ex_play_pos = c->exPlayPos;
+  s->glue_gr_db = c->gGr; c->gGr = 0.0;
 }
 
 int fl_latency_samples(const fl_core*) { return 0; }
@@ -1204,7 +1862,6 @@ void fl_wave_shape(int wave, double pos, float* out, int n) {
     out[i] = (float) (a[k] + (b[k] - a[k]) * fr);
   }
 }
-
 static double nowSeconds() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }

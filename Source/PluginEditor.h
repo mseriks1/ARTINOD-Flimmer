@@ -72,32 +72,11 @@ struct Section : juce::Component
     void paint (juce::Graphics&) override;
 };
 
-// OSC 1 / OSC 2
-class OscPanel : public Section
+// EXCITE: what strikes, blows, bows or sings into the engines
+class ExcitePanel : public Section, public juce::FileDragAndDropTarget
 {
 public:
-    OscPanel (FlimmerProcessor&, int osc);
-    void paint (juce::Graphics&) override;
-    void resized() override;
-    void refresh (const fl_state&);
-
-private:
-    FlimmerProcessor& proc;
-    const int osc;
-    Toggle on { "ON" };
-    Combo wave;
-    Knob k[8];
-    juce::Rectangle<int> scope;
-    float shape[128] {};
-    int shownWave = -1;
-    float shownPos = -1.f;
-};
-
-// VOICE: the sampler that plays a vocal as an instrument
-class VoicePanel : public Section, public juce::FileDragAndDropTarget
-{
-public:
-    explicit VoicePanel (FlimmerProcessor&);
+    explicit ExcitePanel (FlimmerProcessor&);
     void paint (juce::Graphics&) override;
     void resized() override;
     void refresh (const fl_state&);
@@ -106,16 +85,56 @@ public:
 
 private:
     FlimmerProcessor& proc;
-    Toggle on { "ON" }, loop { "LOOP" };
-    Combo source, mode;
+    Combo type, wave, source;
     juce::TextButton load { "LOAD" }, clear { "x" };
-    Knob k[7];
+    Knob k[6];        // LEVEL COLOR LENGTH SUSTAIN DENSITY DRY
+    Knob wk[3];       // Wave: POSITION UNISON DETUNE
+    Knob sk[3];       // Voice / Grains: POSITION SPEED FORMANT
     juce::Label info;
-    juce::Rectangle<int> wave;
+    juce::Rectangle<int> view;
+    float shape[128] {};
     std::vector<float> mins, maxs;
-    int shownSource = -1, shownSerial = -1;
+    int shownType = -1, shownWave = -1, shownSource = -1, shownSerial = -1;
+    float shownPos = -1.f;
     double playPos = 0.0, posParam = 0.0;
     std::unique_ptr<juce::FileChooser> chooser;
+    void showFor (int exciter);
+};
+
+// ENGINE A / ENGINE B: tuned resonators that turn the exciter into notes
+class EnginePanel : public Section
+{
+public:
+    EnginePanel (FlimmerProcessor&, int engine);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void refresh (const fl_state&);
+
+private:
+    FlimmerProcessor& proc;
+    const int engine;
+    Combo type, route;
+    Knob k[8];        // OCTAVE SEMI FINE LEVEL / RING TONE SHAPE WIDTH
+    juce::Slider feed { juce::Slider::LinearBar, juce::Slider::NoTextBox };   // B only: A > B, how much of the exciter reaches B too
+    std::unique_ptr<SliderAtt> feedAtt;
+    juce::Label help;
+    int shownType = -1;
+};
+
+// REVERSE: each note swells in backwards, and plays itself backwards after it
+class ReversePanel : public Section
+{
+public:
+    explicit ReversePanel (FlimmerProcessor&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    FlimmerProcessor& proc;
+    Knob swell, echo, dry;
+    Combo swellLen, echoLen, echoPitch;
+    Toggle hit { "HIT" };
+    juce::Label l1, l2, l3;
 };
 
 // the 16-step modulation sequencer
@@ -230,7 +249,7 @@ public:
 private:
     FlimmerProcessor& proc;
     std::unique_ptr<FxSlot> slots[TC_SLOTS];
-    Section global { "FX CHAIN (TAILCRAFT)" };
+    Section global { "SPACE  (the effects after the voices: TAILCRAFT)" };
     Toggle on { "FX ON" }, freeze { "FREEZE" };
     Combo routing;
     Knob mix, fb, width, low, high;
@@ -282,7 +301,7 @@ public:
     ~FlimmerEditor() override;
     void paint (juce::Graphics&) override;
     void resized() override;
-    static constexpr int baseW = 1240, baseH = 920;
+    static constexpr int baseW = 1400, baseH = 920;
     void refreshNow() { timerCallback(); }
     juce::Button& presetButton() { return presetBtn; }
     juce::ComboBox& zoomControl() { return zoomBox; }
@@ -305,13 +324,14 @@ private:
     void setZoom (float z);
     juce::Label presetInfo;
 
-    OscPanel osc1, osc2;
-    VoicePanel voice;
-    Section mixBox { "MIX" }, filterBox { "FILTER" }, ampBox { "AMP ENV" }, modBox { "MOD ENV" }, playBox { "PLAY" },
+    ExcitePanel excite;
+    EnginePanel engA, engB;
+    ReversePanel reverse;
+    Section glueBox { "GLUE" }, filterBox { "TONE" }, ampBox { "AMP ENV" }, modBox { "MOD ENV" }, playBox { "PLAY" },
             macroBox { "MACROS", flc::violet };
-    Knob sub, noise, volume, output;
+    Knob volume, output;
     Combo ftype, play;
-    Knob fk[6], ak[5], mk[4], pk[4];
+    Knob fk[6], ak[5], mk[4], pk[4], gk[4];
     Knob macros[FL_MACROS];
     juce::Label macroNames[FL_MACROS];
 

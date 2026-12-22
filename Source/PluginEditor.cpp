@@ -220,170 +220,213 @@ static double normOf (FlimmerProcessor& p, const juce::String& id)
     return 0.0;
 }
 
-// -------------------------------------------------------------- OSC
-OscPanel::OscPanel (FlimmerProcessor& p, int o) : Section ("OSC " + juce::String (o + 1), o == 0 ? flc::accent.withAlpha (0.5f) : flc::cyan.withAlpha (0.5f)), proc (p), osc (o)
+// -------------------------------------------------------------- EXCITE
+namespace
 {
-    const auto col = o == 0 ? flc::accent : flc::cyan;
-    on.attach (proc.apvts, fl::id::osc (o, "on"), col);
-    wave.attach (proc.apvts, fl::id::osc (o, "wave"));
-    wave.setTooltip ("Wavetable. POSITION morphs through its 8 frames.");
-    addAndMakeVisible (on);
-    addAndMakeVisible (wave);
-    const char* ids[8] = { "pos", "oct", "semi", "fine", "lvl", "uni", "det", "spr" };
-    const char* names[8] = { "POSITION", "OCTAVE", "SEMI", "FINE", "LEVEL", "UNISON", "DETUNE", "STEREO" };
-    for (int i = 0; i < 8; ++i)
-    {
-        k[i].attach (proc.apvts, fl::id::osc (o, ids[i]), names[i], col);
-        addAndMakeVisible (k[i]);
-    }
-    k[5].slider.setTooltip ("Unison: up to 7 copies of the oscillator, spread by DETUNE and STEREO");
+const char* exciterHelp (int t)
+{
+    static const char* h[FL_EX_COUNT] = {
+        "A short noise burst. COLOR = bright, LENGTH = how long it strikes.",
+        "A hammer. COLOR = how hard (soft felt > hard metal).",
+        "A plucked attack: a very short, bright noise.",
+        "Breath noise while the key is held (SUSTAIN). COLOR = bright.",
+        "A rough bowed tone at the note while the key is held (SUSTAIN).",
+        "Random crackles (DENSITY) while the key is held.",
+        "A wavetable at the note's pitch (choose it on the right).",
+        "A sung sound or your own sample, at the note's pitch.",
+        "Grains of a sung sound or your own sample, at the note's pitch.",
+    };
+    return h[juce::jlimit (0, FL_EX_COUNT - 1, t)];
+}
 }
 
-void OscPanel::resized()
+ExcitePanel::ExcitePanel (FlimmerProcessor& p) : Section ("EXCITE", flc::amber.withAlpha (0.6f)), proc (p)
 {
-    on.setBounds (getWidth() - 56, 5, 46, 20);
-    wave.setBounds (70, 4, getWidth() - 134, 22);
-    scope = { 10, 32, getWidth() - 20, 50 };
-    const int cw = (getWidth() - 12) / 4;
-    for (int i = 0; i < 8; ++i) k[i].setBounds (6 + (i % 4) * cw, 86 + (i / 4) * 74, cw, 72);
-}
-
-void OscPanel::paint (juce::Graphics& g)
-{
-    Section::paint (g);
-    const auto r = scope.toFloat();
-    g.setColour (flc::bg);
-    g.fillRoundedRectangle (r, flc::corner);
-    g.setColour (flc::line.withAlpha (0.6f));
-    g.drawHorizontalLine ((int) r.getCentreY(), r.getX() + 4, r.getRight() - 4);
-    juce::Path p;
-    for (int i = 0; i < 128; ++i)
-    {
-        const float x = r.getX() + 4.f + (r.getWidth() - 8.f) * i / 127.f;
-        const float y = r.getCentreY() - shape[i] * (r.getHeight() * 0.42f);
-        if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
-    }
-    g.setColour ((osc == 0 ? flc::accent : flc::cyan).withAlpha (on.getToggleState() ? 1.f : 0.3f));
-    g.strokePath (p, juce::PathStrokeType (1.6f));
-}
-
-void OscPanel::refresh (const fl_state& st)
-{
-    const int w = wave.getSelectedItemIndex();
-    double pos = proc.apvts.getRawParameterValue (fl::id::osc (osc, "pos"))->load();
-    const double m = st.mod_dst[osc == 0 ? FL_DST_O1_POS : FL_DST_O2_POS];
-    if (st.active_voices > 0) pos = juce::jlimit (0.0, 1.0, pos + m);
-    k[0].setMod (st.active_voices > 0 && std::abs (m) > 1e-4 ? pos : -2.0);
-    k[4].setMod (st.active_voices > 0 && std::abs (st.mod_dst[osc == 0 ? FL_DST_O1_LEVEL : FL_DST_O2_LEVEL]) > 1e-4
-                     ? juce::jlimit (0.0, 1.0, normOf (proc, fl::id::osc (osc, "lvl")) + st.mod_dst[osc == 0 ? FL_DST_O1_LEVEL : FL_DST_O2_LEVEL]) : -2.0);
-    if (w != shownWave || std::abs ((float) pos - shownPos) > 0.003f)
-    {
-        shownWave = w; shownPos = (float) pos;
-        fl_wave_shape (juce::jmax (0, w), pos, shape, 128);
-        repaint (scope);
-    }
-}
-
-// -------------------------------------------------------------- VOICE
-VoicePanel::VoicePanel (FlimmerProcessor& p) : Section ("VOICE", flc::green.withAlpha (0.5f)), proc (p)
-{
-    on.attach (proc.apvts, "gon", flc::green);
-    loop.attach (proc.apvts, "gloop", flc::green);
-    source.attach (proc.apvts, "gsrc");
-    mode.attach (proc.apvts, "gmode");
-    source.setTooltip ("What VOICE plays: a built-in sung vowel, or your own sample (LOAD, or drag a file onto the waveform)");
-    mode.setTooltip ("Voice: the formant-preserving pitch shifter (a vowel stays a vowel on every note). Cloud: a granular cloud.");
+    type.attach (proc.apvts, fl::id::extype);
+    type.setTooltip ("What plays the engines: a hit (Burst, Mallet, Pluck), something held (Breath, Bow, Dust) or a pitched sound (Wave, Voice, Grains)");
+    wave.attach (proc.apvts, "exwave");
+    source.attach (proc.apvts, fl::id::exsrc);
+    source.setTooltip ("What VOICE and GRAINS play: a built-in sung sound, or your own sample (LOAD, or drag a file onto the picture)");
     load.setTooltip ("Load a sound (wav, aiff, flac, ...). A sung vowel or a word works best. It is saved with the song.");
     load.onClick = [this]
     {
-        chooser = std::make_unique<juce::FileChooser> ("Load a sound for VOICE", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.m4a");
+        chooser = std::make_unique<juce::FileChooser> ("Load a sound for FLIMMER", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.m4a");
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
         {
             const auto f = fc.getResult();
             if (f.existsAsFile() && ! proc.loadSampleFile (f)) info.setText ("Could not read " + f.getFileName(), juce::dontSendNotification);
         });
     };
-    clear.setTooltip ("Forget your sample (VOICE goes back to a built-in sound)");
+    clear.setTooltip ("Forget your sample (back to a built-in sound)");
     clear.onClick = [this] { proc.clearSample(); if (source.getSelectedItemIndex() == FL_GS_USER) source.setSelectedItemIndex (FL_GS_AAH); };
-    for (juce::Component* c : { (juce::Component*) &on, (juce::Component*) &loop, (juce::Component*) &source, (juce::Component*) &mode,
-                                (juce::Component*) &load, (juce::Component*) &clear, (juce::Component*) &info })
+    for (juce::Component* c : { (juce::Component*) &type, (juce::Component*) &wave, (juce::Component*) &source, (juce::Component*) &load,
+                                (juce::Component*) &clear, (juce::Component*) &info })
         addAndMakeVisible (c);
-    const char* ids[7] = { "glvl", "gpos", "gspeed", "gform", "gshift", "gsize", "gspray" };
-    const char* names[7] = { "LEVEL", "POSITION", "SPEED", "FORMANT", "SHIFT", "SIZE", "SPRAY" };
-    for (int i = 0; i < 7; ++i)
-    {
-        k[i].attach (proc.apvts, ids[i], names[i], flc::green);
-        addAndMakeVisible (k[i]);
-    }
-    k[2].slider.setTooltip ("How fast it moves through the sound (1x = as recorded, 0 = holds on POSITION, minus = backwards)");
-    k[3].slider.setTooltip ("100 % = the vowel keeps its character on every note. 0 % = chipmunk up, monster down");
-    k[4].slider.setTooltip ("Moves the vowel character up or down on its own (child / giant)");
-    k[5].slider.setTooltip ("Grain size in Cloud mode");
+    const char* ids[6] = { "exlvl", "excolor", "exdecay", "exsus", "exdens", "exdry" };
+    const char* names[6] = { "LEVEL", "COLOR", "LENGTH", "SUSTAIN", "DENSITY", "DRY" };
+    for (int i = 0; i < 6; ++i) { k[i].attach (proc.apvts, ids[i], names[i], flc::amber); addAndMakeVisible (k[i]); }
+    k[0].slider.setTooltip ("How hard the exciter drives the engines (harder = more saturation in the loops)");
+    k[2].slider.setTooltip ("Length of the hit, or the fade-in of a held exciter");
+    k[3].slider.setTooltip ("How much keeps exciting while the key is held (Breath, Bow, Dust, Wave, Voice, Grains)");
+    k[4].slider.setTooltip ("Dust: crackles per second. Grains: how many grains");
+    k[5].slider.setTooltip ("The exciter heard on its own, next to the engines");
+    const char* wids[3] = { "exwpos", "exuni", "exdet" };
+    const char* wnames[3] = { "POSITION", "UNISON", "DETUNE" };
+    for (int i = 0; i < 3; ++i) { wk[i].attach (proc.apvts, wids[i], wnames[i], flc::amber); addChildComponent (wk[i]); }
+    const char* sids[3] = { "exspos", "exspeed", "exform" };
+    const char* snames[3] = { "POSITION", "SPEED", "FORMANT" };
+    for (int i = 0; i < 3; ++i) { sk[i].attach (proc.apvts, sids[i], snames[i], flc::amber); addChildComponent (sk[i]); }
+    sk[1].slider.setTooltip ("How fast it moves through the sound (1x = as recorded, 0 = holds on POSITION, minus = backwards)");
+    sk[2].slider.setTooltip ("100 % = the vowel keeps its character on every note. 0 % = chipmunk up, monster down");
     info.setFont (juce::FontOptions (11.f));
     info.setColour (juce::Label::textColourId, flc::dim);
+    info.setInterceptsMouseClicks (false, false);
 }
 
-void VoicePanel::resized()
+void ExcitePanel::resized()
 {
-    on.setBounds (getWidth() - 56, 5, 46, 20);
-    source.setBounds (70, 4, 150, 22);
-    mode.setBounds (226, 4, 104, 22);
-    load.setBounds (336, 4, 50, 22);
-    clear.setBounds (390, 4, 22, 22);
-    wave = { 10, 32, getWidth() - 20, 74 };
-    info.setBounds (10, 108, getWidth() - 80, 16);
-    loop.setBounds (getWidth() - 62, 108, 52, 18);
-    const int cw = (getWidth() - 12) / 7;
-    for (int i = 0; i < 7; ++i) k[i].setBounds (6 + i * cw, 130, cw, 98);
+    type.setBounds (76, 4, 120, 22);
+    wave.setBounds (202, 4, 150, 22);
+    source.setBounds (202, 4, 150, 22);
+    load.setBounds (356, 4, 50, 22);
+    clear.setBounds (410, 4, 22, 22);
+    const int cw = (getWidth() - 12) / 6;
+    for (int i = 0; i < 6; ++i) k[i].setBounds (6 + i * cw, 30, cw, 84);
+    view = { 10, 120, 232, 88 };
+    info.setBounds (8, 210, getWidth() - 16, 18);
+    for (int i = 0; i < 3; ++i) { wk[i].setBounds (248 + i * 62, 120, 62, 88); sk[i].setBounds (248 + i * 62, 120, 62, 88); }
 }
 
-void VoicePanel::paint (juce::Graphics& g)
+void ExcitePanel::showFor (int t)
+{
+    const bool isWave = t == FL_EX_WAVE, isSample = t == FL_EX_VOICE || t == FL_EX_GRAINS;
+    wave.setVisible (isWave);
+    source.setVisible (isSample);
+    load.setVisible (isSample);
+    clear.setVisible (isSample);
+    for (auto& x : wk) x.setVisible (isWave);
+    for (auto& x : sk) x.setVisible (isSample);
+    view.setWidth (isWave || isSample ? 232 : getWidth() - 20);
+}
+
+void ExcitePanel::paint (juce::Graphics& g)
 {
     Section::paint (g);
-    const auto r = wave.toFloat();
+    const auto r = view.toFloat();
     g.setColour (flc::bg);
     g.fillRoundedRectangle (r, flc::corner);
-    const int n = (int) mins.size();
-    if (n > 0)
+    const int t = shownType;
+    if (t == FL_EX_WAVE)
     {
-        g.setColour (flc::green.withAlpha (on.getToggleState() ? 0.7f : 0.25f));
-        for (int i = 0; i < n; ++i)
+        g.setColour (flc::line.withAlpha (0.6f));
+        g.drawHorizontalLine ((int) r.getCentreY(), r.getX() + 4, r.getRight() - 4);
+        juce::Path p;
+        for (int i = 0; i < 128; ++i)
         {
-            const float x = r.getX() + 2.f + (r.getWidth() - 4.f) * i / (float) n;
-            g.drawVerticalLine ((int) x, r.getCentreY() - maxs[(size_t) i] * r.getHeight() * 0.48f, r.getCentreY() - mins[(size_t) i] * r.getHeight() * 0.48f + 1.f);
+            const float x = r.getX() + 4.f + (r.getWidth() - 8.f) * i / 127.f;
+            const float y = r.getCentreY() - shape[i] * (r.getHeight() * 0.42f);
+            if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
         }
+        g.setColour (flc::amber);
+        g.strokePath (p, juce::PathStrokeType (1.6f));
+        return;
+    }
+    if (t == FL_EX_VOICE || t == FL_EX_GRAINS)
+    {
+        const int n = (int) mins.size();
+        if (n > 0)
+        {
+            g.setColour (flc::amber.withAlpha (0.7f));
+            for (int i = 0; i < n; ++i)
+            {
+                const float x = r.getX() + 2.f + (r.getWidth() - 4.f) * i / (float) n;
+                g.drawVerticalLine ((int) x, r.getCentreY() - maxs[(size_t) i] * r.getHeight() * 0.48f, r.getCentreY() - mins[(size_t) i] * r.getHeight() * 0.48f + 1.f);
+            }
+        }
+        else
+        {
+            g.setColour (flc::dim);
+            g.setFont (juce::FontOptions (12.f));
+            g.drawText ("Drop a sound here (or press LOAD)", r, juce::Justification::centred);
+        }
+        g.setColour (flc::text.withAlpha (0.5f));
+        g.drawVerticalLine ((int) (r.getX() + posParam * r.getWidth()), r.getY(), r.getBottom());
+        g.setColour (flc::text);
+        g.fillRect (juce::Rectangle<float> (r.getX() + (float) playPos * r.getWidth() - 1.f, r.getY(), 2.f, r.getHeight()));
+        return;
+    }
+    // a hit or a held exciter: a picture of its envelope
+    const double len = juce::jlimit (0.0, 1.0, std::log10 (std::max (1.0, (double) proc.apvts.getRawParameterValue ("exdecay")->load())) / 3.3);
+    const double sus = proc.apvts.getRawParameterValue ("exsus")->load();
+    const bool held = t == FL_EX_BREATH || t == FL_EX_BOW || t == FL_EX_DUST;
+    juce::Path p;
+    const float x0 = r.getX() + 8.f, w = r.getWidth() - 16.f, yb = r.getBottom() - 8.f, hh = r.getHeight() - 16.f;
+    p.startNewSubPath (x0, yb);
+    juce::Random rng (7);
+    for (int i = 0; i <= 200; ++i)
+    {
+        const float u = (float) i / 200.f;
+        double e = held ? std::min (1.0, u / (0.02 + 0.3 * len)) * (u < 0.8f ? std::max (0.15, sus) : std::max (0.0, 1.0 - (u - 0.8) * 5.0) * std::max (0.15, sus))
+                        : std::exp (-u / (0.01 + 0.25 * len));
+        if (t == FL_EX_DUST) e *= rng.nextFloat() < 0.1f ? 1.0 : 0.15;
+        p.lineTo (x0 + w * u, yb - (float) e * hh);
+    }
+    p.lineTo (x0 + w, yb);
+    p.closeSubPath();
+    g.setColour (flc::amber.withAlpha (0.35f));
+    g.fillPath (p);
+    g.setColour (flc::amber);
+    g.strokePath (p, juce::PathStrokeType (1.2f));
+}
+
+void ExcitePanel::refresh (const fl_state& st)
+{
+    const int t = type.getSelectedItemIndex();
+    if (t != shownType)
+    {
+        shownType = t;
+        showFor (t);
+        shownSerial = -1;
+        shownWave = -1;
+        if (t != FL_EX_VOICE && t != FL_EX_GRAINS) info.setText (exciterHelp (t), juce::dontSendNotification);
+        repaint();
+    }
+    if (t == FL_EX_WAVE)
+    {
+        const int w = wave.getSelectedItemIndex();
+        double pos = proc.apvts.getRawParameterValue ("exwpos")->load();
+        if (w != shownWave || std::abs ((float) pos - shownPos) > 0.003f)
+        {
+            shownWave = w; shownPos = (float) pos;
+            fl_wave_shape (juce::jmax (0, w), pos, shape, 128);
+            repaint (view);
+        }
+    }
+    else if (t == FL_EX_VOICE || t == FL_EX_GRAINS)
+    {
+        const int src = source.getSelectedItemIndex();
+        if (src != shownSource || proc.sampleSerial() != shownSerial)
+        {
+            shownSource = src; shownSerial = proc.sampleSerial();
+            if (! proc.sampleOverview (src, mins, maxs, 300)) { mins.clear(); maxs.clear(); }
+            if (src == FL_GS_USER)
+                info.setText (st.user_sample ? "Your sample: " + proc.sampleName() + "  (in its own key at " + juce::MidiMessage::getMidiNoteName (juce::roundToInt (st.user_root), true, true, 3) + ")"
+                                             : "No sample yet: press LOAD or drop a file (a sung vowel works best)", juce::dontSendNotification);
+            else info.setText (exciterHelp (t), juce::dontSendNotification);
+            repaint();
+        }
+        const double pp = proc.apvts.getRawParameterValue ("exspos")->load();
+        if (std::abs (st.ex_play_pos - playPos) > 0.001 || std::abs (pp - posParam) > 0.001) { playPos = st.ex_play_pos; posParam = pp; repaint (view); }
     }
     else
     {
-        g.setColour (flc::dim);
-        g.setFont (juce::FontOptions (12.f));
-        g.drawText ("Drop a sound here (or press LOAD)", r, juce::Justification::centred);
+        // the envelope picture follows LENGTH and SUSTAIN
+        const float key = (float) proc.apvts.getRawParameterValue ("exdecay")->load() + 1000.f * (float) proc.apvts.getRawParameterValue ("exsus")->load();
+        if (std::abs (key - shownPos) > 0.01f) { shownPos = key; repaint (view); }
     }
-    // where it starts (POSITION) and where the last note reads now
-    g.setColour (flc::text.withAlpha (0.5f));
-    g.drawVerticalLine ((int) (r.getX() + posParam * r.getWidth()), r.getY(), r.getBottom());
-    g.setColour (flc::text);
-    g.fillRect (juce::Rectangle<float> (r.getX() + (float) playPos * r.getWidth() - 1.f, r.getY(), 2.f, r.getHeight()));
 }
 
-void VoicePanel::refresh (const fl_state& st)
-{
-    const int src = source.getSelectedItemIndex();
-    if (src != shownSource || proc.sampleSerial() != shownSerial)
-    {
-        shownSource = src; shownSerial = proc.sampleSerial();
-        if (! proc.sampleOverview (src, mins, maxs, 400)) { mins.clear(); maxs.clear(); }
-        if (src == FL_GS_USER)
-            info.setText (st.user_sample ? "Your sample: " + proc.sampleName() + "   (it sings in its own key at " + juce::MidiMessage::getMidiNoteName (juce::roundToInt (st.user_root), true, true, 3) + ")"
-                                         : "No sample loaded yet: press LOAD or drop a file (a sung vowel works best)", juce::dontSendNotification);
-        else info.setText ("Built-in sung sound. Play chords: every note keeps the vowel.", juce::dontSendNotification);
-        repaint();
-    }
-    const double pp = proc.apvts.getRawParameterValue ("gpos")->load();
-    if (std::abs (st.g_play_pos - playPos) > 0.001 || std::abs (pp - posParam) > 0.001) { playPos = st.g_play_pos; posParam = pp; repaint (wave); }
-}
-
-bool VoicePanel::isInterestedInFileDrag (const juce::StringArray& files)
+bool ExcitePanel::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (auto& f : files)
         for (auto* e : { ".wav", ".aif", ".aiff", ".flac", ".ogg", ".mp3", ".m4a" })
@@ -391,11 +434,154 @@ bool VoicePanel::isInterestedInFileDrag (const juce::StringArray& files)
     return false;
 }
 
-void VoicePanel::filesDropped (const juce::StringArray& files, int, int)
+void ExcitePanel::filesDropped (const juce::StringArray& files, int, int)
 {
     if (files.isEmpty()) return;
     const juce::File f (files[0]);
     if (! proc.loadSampleFile (f)) info.setText ("Could not read " + f.getFileName(), juce::dontSendNotification);
+}
+
+// -------------------------------------------------------------- ENGINE A / B
+EnginePanel::EnginePanel (FlimmerProcessor& p, int e)
+    : Section (e == 0 ? "ENGINE A" : "ENGINE B", (e == 0 ? flc::accent : flc::cyan).withAlpha (0.55f)), proc (p), engine (e)
+{
+    const auto col = e == 0 ? flc::accent : flc::cyan;
+    type.attach (proc.apvts, fl::id::eng (e, "type"));
+    type.setTooltip ("Room: a singing room. String: a plucked/bowed string. Body: bars, bells, plates. Shimmer: a string that spirals up or down. "
+                     "Cloud: a string scattered into grains. Vowel: a singing comb. Comb: hollow and metallic.");
+    addAndMakeVisible (type);
+    if (e == 1)
+    {
+        route.attach (proc.apvts, "eroute");
+        route.setTooltip ("A + B: both engines hear the exciter. A > B: B is played by A (and by FEED of the exciter)");
+        addAndMakeVisible (route);
+        feedAtt = std::make_unique<SliderAtt> (proc.apvts, "bfeed", feed);
+        feed.setColour (juce::Slider::rotarySliderFillColourId, col);
+        feed.getProperties().set ("prefix", "A > B   FEED ");
+        feed.setTooltip ("A > B: B is played by A, and FEED is how much of the exciter also reaches B directly");
+        addAndMakeVisible (feed);
+    }
+    const char* what[8] = { "oct", "semi", "fine", "lvl", "dec", "tone", "shape", "width" };
+    const char* names[8] = { "OCTAVE", "SEMI", "FINE", "LEVEL", "RING", "TONE", "SHAPE", "WIDTH" };
+    for (int i = 0; i < 8; ++i) { k[i].attach (proc.apvts, fl::id::eng (e, what[i]), names[i], col); addAndMakeVisible (k[i]); }
+    k[4].slider.setTooltip ("How long the engine rings (up to endless)");
+    k[5].slider.setTooltip ("Dark > bright");
+    k[7].slider.setTooltip ("Stereo: the left and right copies of the engine drift apart");
+    help.setFont (juce::FontOptions (11.f));
+    help.setColour (juce::Label::textColourId, flc::dim);
+    help.setInterceptsMouseClicks (false, false);
+    addAndMakeVisible (help);
+}
+
+void EnginePanel::resized()
+{
+    type.setBounds (84, 4, 120, 22);
+    route.setBounds (210, 4, 76, 22);
+    help.setBounds (8, 28, getWidth() - 16, 16);
+    feed.setBounds (8, 27, getWidth() - 16, 18);
+    const int cw = (getWidth() - 12) / 4;
+    for (int i = 0; i < 8; ++i) k[i].setBounds (6 + (i % 4) * cw, 46 + (i / 4) * 94, cw, 90);
+}
+
+void EnginePanel::paint (juce::Graphics& g)
+{
+    Section::paint (g);
+}
+
+void EnginePanel::refresh (const fl_state& st)
+{
+    const int t = type.getSelectedItemIndex();
+    if (t != shownType)
+    {
+        shownType = t;
+        const bool on = t > FL_E_OFF;
+        for (auto& x : k) x.setEnabled (on);
+        for (auto& x : k) x.setAlpha (on ? 1.f : 0.35f);
+        k[6].name.setText (on ? juce::String (fl_engine_shape_name (t)).toUpperCase() : juce::String ("SHAPE"), juce::dontSendNotification);
+        help.setText (on ? juce::String ("SHAPE: ") + fl_engine_shape_name (t) : juce::String ("Off"), juce::dontSendNotification);
+    }
+    if (engine == 1)
+    {
+        // B's help line becomes the FEED bar when B is played by A
+        const bool serial = route.getSelectedItemIndex() == FL_ER_SERIAL;
+        feed.setVisible (serial);
+        help.setVisible (! serial);
+    }
+    const bool playing = st.active_voices > 0;
+    const int off = engine == 0 ? 0 : (FL_DST_B_DECAY - FL_DST_A_DECAY);
+    const int dst[4] = { FL_DST_A_DECAY + off, FL_DST_A_TONE + off, FL_DST_A_SHAPE + off, FL_DST_A_LEVEL + off };
+    const int knob[4] = { 4, 5, 6, 3 };
+    const char* what[4] = { "dec", "tone", "shape", "lvl" };
+    for (int i = 0; i < 4; ++i)
+    {
+        const double m = st.mod_dst[dst[i]];
+        k[knob[i]].setMod (playing && std::abs (m) > 1e-4 ? juce::jlimit (0.0, 1.0, normOf (proc, fl::id::eng (engine, what[i])) + m) : -2.0);
+    }
+}
+
+// -------------------------------------------------------------- REVERSE
+ReversePanel::ReversePanel (FlimmerProcessor& p) : Section ("REVERSE", flc::green.withAlpha (0.6f)), proc (p)
+{
+    swell.attach (proc.apvts, "rvswell", "SWELL", flc::green);
+    swell.slider.setTooltip ("Each note rises in like reversed audio over LENGTH (in time with the song)");
+    swellLen.attach (proc.apvts, "rvswdiv");
+    swellLen.setTooltip ("How long the swell takes (bars and notes at the song tempo)");
+    hit.attach (proc.apvts, "rvhit", flc::green);
+    hit.setTooltip ("HIT: the note strikes forward when the swell arrives");
+    echo.attach (proc.apvts, "rvecho", "ECHO", flc::green);
+    echo.slider.setTooltip ("Each note is recorded for LENGTH and then played backwards");
+    dry.attach (proc.apvts, "rvdry", "FORWARD", flc::green);
+    dry.slider.setTooltip ("The forward note next to its reversed echo (0 = only the reversed echo)");
+    echoLen.attach (proc.apvts, "rvecdiv");
+    echoLen.setTooltip ("How much of each note is recorded and reversed");
+    echoPitch.attach (proc.apvts, "rvpitch");
+    echoPitch.setTooltip ("The reversed echo at the same pitch, an octave up or an octave down");
+    for (auto* l : { &l1, &l2, &l3 })
+    {
+        l->setFont (juce::FontOptions (10.f, juce::Font::bold));
+        l->setColour (juce::Label::textColourId, flc::dim);
+        l->setInterceptsMouseClicks (false, false);
+        addAndMakeVisible (l);
+    }
+    l1.setText ("LENGTH", juce::dontSendNotification);
+    l2.setText ("LENGTH", juce::dontSendNotification);
+    l3.setText ("PITCH", juce::dontSendNotification);
+    for (juce::Component* c : { (juce::Component*) &swell, (juce::Component*) &swellLen, (juce::Component*) &hit, (juce::Component*) &echo,
+                                (juce::Component*) &dry, (juce::Component*) &echoLen, (juce::Component*) &echoPitch })
+        addAndMakeVisible (c);
+}
+
+void ReversePanel::resized()
+{
+    swell.setBounds (6, 28, 72, 92);
+    l1.setBounds (84, 38, 90, 14);
+    swellLen.setBounds (84, 54, 90, 22);
+    hit.setBounds (180, 54, getWidth() - 188, 22);
+    echo.setBounds (6, 132, 72, 92);
+    dry.setBounds (78, 132, 72, 92);
+    l2.setBounds (156, 136, getWidth() - 162, 14);
+    echoLen.setBounds (156, 152, getWidth() - 164, 22);
+    l3.setBounds (156, 180, getWidth() - 162, 14);
+    echoPitch.setBounds (156, 196, getWidth() - 164, 22);
+}
+
+void ReversePanel::paint (juce::Graphics& g)
+{
+    Section::paint (g);
+    // a little picture: a swell that rises into the hit
+    const auto drawSwell = [&] (juce::Rectangle<float> r)
+    {
+        juce::Path p;
+        p.startNewSubPath (r.getX(), r.getBottom());
+        for (int i = 1; i <= 40; ++i) { const float u = i / 40.f; p.lineTo (r.getX() + u * r.getWidth() * 0.7f, r.getBottom() - u * u * u * r.getHeight()); }
+        p.lineTo (r.getX() + r.getWidth() * 0.7f, r.getY());
+        for (int i = 1; i <= 20; ++i) { const float u = i / 20.f; p.lineTo (r.getX() + r.getWidth() * (0.7f + 0.3f * u), r.getY() + (1.f - std::exp (-4.f * u)) * r.getHeight()); }
+        g.strokePath (p, juce::PathStrokeType (1.4f));
+    };
+    g.setColour (flc::green.withAlpha (0.8f));
+    drawSwell ({ 84.f, 84.f, (float) getWidth() - 94.f, 28.f });
+    g.setColour (flc::line);
+    g.drawHorizontalLine (124, 8.f, (float) getWidth() - 8.f);
 }
 
 // -------------------------------------------------------------- sequencer
@@ -927,7 +1113,7 @@ void PresetBrowser::paint (juce::Graphics& g)
 
 // -------------------------------------------------------------- editor
 FlimmerEditor::FlimmerEditor (FlimmerProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), osc1 (p, 0), osc2 (p, 1), voice (p), modPage (p), stutterPage (p), fxPage (p),
+    : AudioProcessorEditor (&p), proc (p), excite (p), engA (p, 0), engB (p, 1), reverse (p), modPage (p), stutterPage (p), fxPage (p),
       keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard), browser (p)
 {
     setLookAndFeel (&look);
@@ -958,26 +1144,34 @@ FlimmerEditor::FlimmerEditor (FlimmerProcessor& p)
     presetInfo.setColour (juce::Label::textColourId, flc::dim);
     canvas.addAndMakeVisible (presetInfo);
 
-    for (juce::Component* c : { (juce::Component*) &osc1, (juce::Component*) &osc2, (juce::Component*) &voice, (juce::Component*) &mixBox,
-                                (juce::Component*) &filterBox, (juce::Component*) &ampBox, (juce::Component*) &modBox, (juce::Component*) &playBox,
-                                (juce::Component*) &macroBox })
+    for (juce::Component* c : { (juce::Component*) &excite, (juce::Component*) &engA, (juce::Component*) &engB, (juce::Component*) &reverse,
+                                (juce::Component*) &glueBox, (juce::Component*) &filterBox, (juce::Component*) &ampBox, (juce::Component*) &modBox,
+                                (juce::Component*) &playBox, (juce::Component*) &macroBox })
         canvas.addAndMakeVisible (c);
 
-    sub.attach (proc.apvts, "sub", "SUB", flc::accent);
-    noise.attach (proc.apvts, "noise", "NOISE", flc::accent);
     volume.attach (proc.apvts, fl::id::volume, "LEVEL", flc::accent);
     volume.slider.setTooltip ("The preset's own level (every preset sets it)");
     output.attach (proc.apvts, fl::id::output, "OUTPUT", flc::text);
     output.slider.setTooltip ("Your output level (presets do not change it)");
-    for (auto* k : { &sub, &noise, &volume, &output }) mixBox.addAndMakeVisible (k);
+    for (auto* k : { &volume, &output }) playBox.addAndMakeVisible (k);
+    {
+        const char* ids[4] = { "glue", "body", "air", "width" };
+        const char* names[4] = { "GLUE", "BODY", "AIR", "WIDTH" };
+        for (int i = 0; i < 4; ++i) { gk[i].attach (proc.apvts, ids[i], names[i], flc::violet.brighter (0.2f)); glueBox.addAndMakeVisible (gk[i]); }
+        gk[0].slider.setTooltip ("Glue: gentle compression and saturation on the whole sound (fuller, more even)");
+        gk[1].slider.setTooltip ("Body: low shelf (about 140 Hz)");
+        gk[2].slider.setTooltip ("Air: high shelf (about 9 kHz)");
+        gk[3].slider.setTooltip ("Stereo width (100 % = as it is)");
+    }
 
     ftype.attach (proc.apvts, "ftype");
     filterBox.addAndMakeVisible (ftype);
     {
-        const char* ids[6] = { "fcut", "freso", "fdrive", "fenv", "fkey", "fvel" };
-        const char* names[6] = { "CUTOFF", "RESO", "DRIVE", "ENV", "KEY", "VELOCITY" };
+        const char* ids[6] = { "fcut", "freso", "fenv", "fkey", "drive", "sub" };
+        const char* names[6] = { "CUTOFF", "RESO", "ENV", "KEY", "DRIVE", "SUB" };
         for (int i = 0; i < 6; ++i) { fk[i].attach (proc.apvts, ids[i], names[i], flc::accent); filterBox.addAndMakeVisible (fk[i]); }
-        fk[3].slider.setTooltip ("How much MOD ENV opens (+) or closes (-) the filter, up to 6 octaves");
+        fk[2].slider.setTooltip ("How much MOD ENV opens (+) or closes (-) the filter, up to 6 octaves");
+        fk[5].slider.setTooltip ("A sine one octave below the note");
     }
     {
         const char* ids[5] = { "aa", "ad", "as", "ar", "velamp" };
@@ -1012,7 +1206,7 @@ FlimmerEditor::FlimmerEditor (FlimmerProcessor& p)
         macroBox.addAndMakeVisible (l);
     }
 
-    const char* tabNames[3] = { "MODULATION", "STUTTER", "FX CHAIN" };
+    const char* tabNames[3] = { "MODULATION", "STUTTER", "SPACE" };
     for (int i = 0; i < 3; ++i)
     {
         tabs[i].setButtonText (tabNames[i]);
@@ -1095,7 +1289,7 @@ void FlimmerEditor::paint (juce::Graphics& g)
     g.fillAll (flc::bg);
     const float s = (float) getWidth() / (float) baseW;
     // output meter
-    const juce::Rectangle<float> m (1080.f * s, 18.f * s, 148.f * s, 8.f * s);
+    const juce::Rectangle<float> m (1240.f * s, 18.f * s, 148.f * s, 8.f * s);
     g.setColour (flc::panel);
     g.fillRoundedRectangle (m, 2.f * s);
     const double lv = juce::jlimit (0.0, 1.0, (20.0 * std::log10 (std::max (meterOut, 1e-6)) + 60.0) / 60.0);
@@ -1103,9 +1297,9 @@ void FlimmerEditor::paint (juce::Graphics& g)
     g.fillRoundedRectangle (m.withWidth (m.getWidth() * (float) lv), 2.f * s);
     g.setColour (flc::dim);
     g.setFont (juce::FontOptions (10.f * s, juce::Font::bold));
-    g.drawText ("OUT", juce::Rectangle<float> (1040.f * s, 14.f * s, 36.f * s, 16.f * s), juce::Justification::centredRight);
+    g.drawText ("OUT", juce::Rectangle<float> (1200.f * s, 14.f * s, 36.f * s, 16.f * s), juce::Justification::centredRight);
     g.drawText (juce::String (st.active_voices) + (st.active_voices == 1 ? " VOICE   " : " VOICES   ") + juce::String (st.bpm, 1) + " BPM",
-                juce::Rectangle<float> (1000.f * s, 34.f * s, 228.f * s, 14.f * s), juce::Justification::centredRight);
+                juce::Rectangle<float> (1160.f * s, 34.f * s, 228.f * s, 14.f * s), juce::Justification::centredRight);
 }
 
 void FlimmerEditor::resized()
@@ -1132,12 +1326,10 @@ void FlimmerEditor::resized()
     presetInfo.setBounds (196, 42, 800, 16);
 
     const int yA = 66, hA = 236;
-    osc1.setBounds (12, yA, 296, hA);
-    osc2.setBounds (314, yA, 296, hA);
-    voice.setBounds (616, yA, 470, hA);
-    playBox.setBounds (1092, yA, 136, hA);
-    play.setBounds (10, 24, 116, 22);
-    for (int i = 0; i < 4; ++i) pk[i].setBounds (4 + (i % 2) * 64, 52 + (i / 2) * 90, 64, 86);
+    excite.setBounds (12, yA, 440, hA);
+    engA.setBounds (458, yA, 332, hA);
+    engB.setBounds (796, yA, 332, hA);
+    reverse.setBounds (1134, yA, 254, hA);
 
     const int yB = 308, hB = 140;
     filterBox.setBounds (12, yB, 470, hB);
@@ -1147,12 +1339,8 @@ void FlimmerEditor::resized()
     for (int i = 0; i < 5; ++i) ak[i].setBounds (6 + i * 64, 26, 64, 110);
     modBox.setBounds (824, yB, 262, hB);
     for (int i = 0; i < 4; ++i) mk[i].setBounds (6 + i * 63, 26, 63, 110);
-    mixBox.setBounds (1092, yB, 136, hB);
-    for (int i = 0; i < 4; ++i)
-    {
-        Knob* k[4] = { &sub, &noise, &volume, &output };
-        k[i]->setBounds (4 + (i % 2) * 64, 20 + (i / 2) * 60, 64, 60);
-    }
+    glueBox.setBounds (1092, yB, 296, hB);
+    for (int i = 0; i < 4; ++i) gk[i].setBounds (6 + i * 71, 26, 71, 110);
 
     const int yC = 456;
     macroBox.setBounds (12, yC, 150, 398);
@@ -1162,10 +1350,15 @@ void FlimmerEditor::resized()
         macros[m].setBounds (25, 40 + m * 92, 100, 74);
     }
     for (int i = 0; i < 3; ++i) tabs[i].setBounds (168 + i * 130, yC, 124, 26);
-    const juce::Rectangle<int> pageArea (168, yC + 32, baseW - 168 - 12, 366);
+    const juce::Rectangle<int> pageArea (168, yC + 32, 1060, 366);
     modPage.setBounds (pageArea);
     stutterPage.setBounds (pageArea);
     fxPage.setBounds (pageArea);
+    playBox.setBounds (1234, yC, 154, 398);
+    play.setBounds (10, 24, 134, 22);
+    for (int i = 0; i < 4; ++i) pk[i].setBounds (4 + (i % 2) * 73, 52 + (i / 2) * 104, 73, 100);
+    volume.setBounds (4, 270, 73, 100);
+    output.setBounds (77, 270, 73, 100);
     keyboard.setBounds (12, 862, baseW - 24, 50);
     keyboard.setKeyWidth ((float) (baseW - 24) / 50.f);
     browser.setBounds (12, 66, baseW - 24, 788);
@@ -1176,9 +1369,9 @@ void FlimmerEditor::timerCallback()
     st = proc.displayState();
     if (proc.presetSerial() != shownSerial) { shownSerial = proc.presetSerial(); updatePresetText(); }
     meterOut = std::max (st.peak_out, meterOut * 0.85);
-    osc1.refresh (st);
-    osc2.refresh (st);
-    voice.refresh (st);
+    excite.refresh (st);
+    engA.refresh (st);
+    engB.refresh (st);
     // modulation rings on the main knobs
     const bool playing = st.active_voices > 0;
     auto ring = [&] (Knob& k, const juce::String& id, int dst, double scale)
@@ -1188,11 +1381,12 @@ void FlimmerEditor::timerCallback()
     };
     ring (fk[0], "fcut", FL_DST_CUTOFF, 6.0 / std::log2 (1000.0));
     ring (fk[1], "freso", FL_DST_RESO, 1.0);
-    ring (fk[2], "fdrive", FL_DST_DRIVE, 1.0);
+    ring (fk[4], "drive", FL_DST_DRIVE, 1.0);
+    ring (fk[5], "sub", FL_DST_SUB, 1.0);
     if (page == 0) modPage.refresh (st);
     if (page == 1) stutterPage.refresh (st);
     fxPage.refresh();
     for (int m = 0; m < FL_MACROS; ++m)
         if (! macroNames[m].isBeingEdited()) macroNames[m].setText (proc.macroName (m), juce::dontSendNotification);
-    repaint (juce::Rectangle<int> (1000, 10, 240, 44).transformedBy (canvas.getTransform()));
+    repaint (juce::Rectangle<int> (1160, 10, 240, 44).transformedBy (canvas.getTransform()));
 }

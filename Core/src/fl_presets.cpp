@@ -1,4 +1,4 @@
-// fl_presets.cpp - FLIMMER factory presets, written in physical units with a small builder.
+// fl_presets.cpp - FLIMMER 0.2 factory presets, written in physical units with a small builder.
 // New presets are appended last in their group's block (the index is what a saved session remembers).
 #include "fl_presets.h"
 #include "stutter.h"
@@ -13,39 +13,67 @@ namespace {
 
 template <typename T> T clampv(T v, T lo, T hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+// short names
+enum { BURST = FL_EX_BURST, MALLET = FL_EX_MALLET, PLUCK = FL_EX_PLUCK, BREATH = FL_EX_BREATH, BOW = FL_EX_BOW, DUST = FL_EX_DUST,
+       WAVE = FL_EX_WAVE, VOICE = FL_EX_VOICE, GRAINS = FL_EX_GRAINS };
+enum { OFF = FL_E_OFF, ROOM = FL_E_ROOM, STRING = FL_E_STRING, BODY = FL_E_BODY, SHIMMER = FL_E_SHIMMER, CLOUD = FL_E_CLOUD,
+       VOWEL = FL_E_VOWEL, COMB = FL_E_COMB };
+enum { W_BASIC = FL_W_BASIC, W_PULSE = FL_W_PULSE, W_SUPER = FL_W_SUPERSAW, W_VOCAL = FL_W_VOCAL, W_CHOIR = FL_W_CHOIR, W_GLASS = FL_W_GLASS,
+       W_ORGAN = FL_W_ORGAN, W_FM = FL_W_FM, W_SYNC = FL_W_SYNC, W_HOLLOW = FL_W_HOLLOW, W_DIGI = FL_W_DIGITAL, W_BELL = FL_W_BELL };
+enum { LP12 = FL_F_LP12, LP24 = FL_F_LP24, BP = FL_F_BP, HP = FL_F_HP };
+enum { L1 = FL_SRC_LFO1, L2 = FL_SRC_LFO2, MENV = FL_SRC_MODENV, VEL = FL_SRC_VELOCITY, KEY = FL_SRC_KEY, WHEEL = FL_SRC_MODWHEEL,
+       TOUCH = FL_SRC_AFTERTOUCH, RND = FL_SRC_RANDOM, SEQ = FL_SRC_SEQ, M1 = FL_SRC_MACRO1, M2 = FL_SRC_MACRO2, M3 = FL_SRC_MACRO3, M4 = FL_SRC_MACRO4 };
+enum { SINE = TC_LFO_SINE, TRI = TC_LFO_TRIANGLE, SAWUP = TC_LFO_SAW_UP, SAWDN = TC_LFO_SAW_DOWN, SQR = TC_LFO_SQUARE, SH = TC_LFO_SH, SMOOTH = TC_LFO_SMOOTH };
+enum { D4BAR = 0, D2BAR, D1BAR, D2, D2T, D4, D4T, D8, D8T, D16, D16T, D32 };
+enum { AAH = FL_GS_AAH, OOH = FL_GS_OOH, EEH = FL_GS_EEH, CHOIR = FL_GS_CHOIR, WHISPER = FL_GS_WHISPER, GLASSV = FL_GS_GLASS, USER = FL_GS_USER };
+enum { SAME = FL_RP_SAME, UP = FL_RP_OCT_UP, DOWN = FL_RP_OCT_DOWN };
+// destinations
+enum { D_COLOR = FL_DST_EX_COLOR, D_EXLVL = FL_DST_EX_LEVEL, D_DRY = FL_DST_EX_DRY, D_SUS = FL_DST_EX_SUSTAIN, D_POS = FL_DST_EX_POS,
+       A_DEC = FL_DST_A_DECAY, A_TONE = FL_DST_A_TONE, A_SHAPE = FL_DST_A_SHAPE, A_LVL = FL_DST_A_LEVEL, A_PITCH = FL_DST_A_PITCH,
+       B_DEC = FL_DST_B_DECAY, B_TONE = FL_DST_B_TONE, B_SHAPE = FL_DST_B_SHAPE, B_LVL = FL_DST_B_LEVEL, B_PITCH = FL_DST_B_PITCH,
+       D_SWELL = FL_DST_SWELL, D_ECHO = FL_DST_ECHO, D_CUT = FL_DST_CUTOFF, D_RESO = FL_DST_RESO, D_DRIVE = FL_DST_DRIVE, D_SUB = FL_DST_SUB,
+       D_AMP = FL_DST_AMP, D_PAN = FL_DST_PAN, D_PITCH = FL_DST_PITCH, D_STMIX = FL_DST_STUTTER_MIX, D_FXMIX = FL_DST_FX_MIX,
+       D_FXFB = FL_DST_FX_FEEDBACK, D_FX1 = FL_DST_FX1_P1, D_FX1MIX = FL_DST_FX1_MIX, D_FX2 = FL_DST_FX2_P1, D_FX2MIX = FL_DST_FX2_MIX,
+       D_GLUE = FL_DST_GLUE };
+
 // --------------------------------------------------------------- the builder
 struct B {
   fl_params& p;
   int nextRoute = 0;
   explicit B(fl_params& q) : p(q) {}
 
-  B& o1(int wave, double pos, double lvl = 0.8, int uni = 1, double det = 0.2, int oct = 0, double semi = 0, double fine = 0, double spread = 0.6) {
-    p.osc[0] = { 1, wave, pos, oct, semi, fine, lvl, uni, det, spread }; return *this;
+  // EXCITE
+  B& ex(int type, double level = 0.8, double color = 0.6, double decayMs = 25.0, double sustain = 0.0) {
+    p.ex_type = type; p.ex_level = level; p.ex_color = color; p.ex_decay_ms = decayMs; p.ex_sustain = sustain; return *this;
   }
-  B& o2(int wave, double pos, double lvl = 0.6, int uni = 1, double det = 0.2, int oct = 0, double semi = 0, double fine = 0, double spread = 0.6) {
-    p.osc[1] = { 1, wave, pos, oct, semi, fine, lvl, uni, det, spread }; return *this;
+  B& dens(double x) { p.ex_density = x; return *this; }
+  B& dry(double x) { p.ex_dry = x; return *this; }
+  B& wave(int w, double pos, int uni = 3, double det = 0.25) { p.ex_wave = w; p.ex_wave_pos = pos; p.ex_unison = uni; p.ex_detune = det; return *this; }
+  B& voice(int src, double pos = 0.3, double speed = 0.0, double formant = 1.0) { p.ex_source = src; p.ex_pos = pos; p.ex_speed = speed; p.ex_formant = formant; return *this; }
+  // ENGINES: decay, tone, shape 0..1 (decay 0.5 = about 1.2 s, 0.7 = 4 s, 0.8 = 8 s, 0.9 = 16 s)
+  B& A(int type, double decay, double tone, double shape, double level = 0.8, int oct = 0, double semi = 0.0, double width = 0.35, double fine = 0.0) {
+    p.eng[0] = { type, oct, semi, fine, level, decay, tone, shape, width }; return *this;
   }
-  B& noO1() { p.osc[0].on = 0; return *this; }
+  B& Bb(int type, double decay, double tone, double shape, double level = 0.6, int oct = 0, double semi = 0.0, double width = 0.5, double fine = 0.0) {
+    p.eng[1] = { type, oct, semi, fine, level, decay, tone, shape, width }; return *this;
+  }
+  B& serial(double feed = 0.2) { p.eng_route = FL_ER_SERIAL; p.b_feed = feed; return *this; }
+  // REVERSE
+  B& swell(double amt, int div, bool hit = true) { p.rv_swell = amt; p.rv_swell_div = div; p.rv_hit = hit ? 1 : 0; return *this; }
+  B& echo(double amt, int div, int pitch = SAME, double dryLvl = 1.0) { p.rv_echo = amt; p.rv_echo_div = div; p.rv_pitch = pitch; p.rv_dry = dryLvl; return *this; }
+  // TONE
+  B& filt(int type, double cut, double reso = 0.1, double env = 0.0, double key = 0.0) { p.f_type = type; p.f_cutoff = cut; p.f_reso = reso; p.f_env = env; p.f_key = key; return *this; }
+  B& drive(double x) { p.drive = x; return *this; }
   B& sub(double x) { p.sub = x; return *this; }
-  B& noise(double x) { p.noise = x; return *this; }
-  // VOICE sampler
-  B& voice(int src, int mode, double lvl, double pos, double speed, double formant = 1.0, double shift = 0.0, double size = 90.0, double spray = 0.1, int loop = 1) {
-    p.g_on = 1; p.g_source = src; p.g_mode = mode; p.g_level = lvl; p.g_pos = pos; p.g_speed = speed; p.g_formant = formant;
-    p.g_shift = shift; p.g_size_ms = size; p.g_spray = spray; p.g_loop = loop; return *this;
-  }
-  B& filt(int type, double cut, double reso = 0.1, double env = 0.0, double drive = 0.0, double key = 0.5, double vel = 0.2) {
-    p.f_type = type; p.f_cutoff = cut; p.f_reso = reso; p.f_env = env; p.f_drive = drive; p.f_key = key; p.f_vel = vel; return *this;
-  }
   B& amp(double a, double d, double s, double r) { p.amp = { a, d, s, r }; return *this; }
   B& menv(double a, double d, double s, double r) { p.mod = { a, d, s, r }; return *this; }
   B& velAmp(double v) { p.vel_amp = v; return *this; }
   B& mono(double glide = 0.0, bool legato = true) { p.play_mode = legato ? FL_PLAY_LEGATO : FL_PLAY_MONO; p.glide_ms = glide; p.voices = 1; return *this; }
-  B& glide(double ms) { p.glide_ms = ms; return *this; }
   B& voices(int n) { p.voices = n; return *this; }
   B& spread(double x) { p.spread_voices = x; return *this; }
   B& lfo(int i, int shape, double hz, bool retrig = false) { p.lfo_shape[i] = shape; p.lfo_sync[i] = 0; p.lfo_hz[i] = hz; p.lfo_retrig[i] = retrig ? 1 : 0; return *this; }
   B& lfoS(int i, int shape, int div, bool retrig = false) { p.lfo_shape[i] = shape; p.lfo_sync[i] = 1; p.lfo_div[i] = div; p.lfo_retrig[i] = retrig ? 1 : 0; return *this; }
-  B& seq(std::initializer_list<double> v, int div = 9, double glide = 0.0) {
+  B& seq(std::initializer_list<double> v, int div = D16, double glide = 0.0) {
     int i = 0;
     for (double x : v) if (i < FL_SEQ_STEPS) p.seq_step[i++] = x;
     p.seq_length = clampv(i, 1, FL_SEQ_STEPS); p.seq_div = div; p.seq_glide = glide; return *this;
@@ -54,7 +82,7 @@ struct B {
   // STUTTER pattern: 16 characters. '.' = off, 'B' = 1 bar, '2' = 1/2, '4' = 1/4, '8' = 1/8, 't' = 1/8T, '6' = 1/16, 'T' = 1/16T, '3' = 1/32, 'x' = 1/64
   B& pattern(const char* s, double mix = 1.0) {
     p.st_on = 1; p.st_mix = mix;
-    for (int i = 0; i < FL_ST_STEPS; ++i) {
+    for (int i = 0; i < FL_ST_STEPS && s[i]; ++i) {
       int v = 0;
       switch (s[i]) {
         case 'B': v = 1 + ST_RATE_BAR; break; case '2': v = 1 + ST_RATE_2; break; case '4': v = 1 + ST_RATE_4; break;
@@ -63,7 +91,6 @@ struct B {
         default: v = 0; break;
       }
       p.st_steps[i] = v;
-      if (! s[i]) break;
     }
     return *this;
   }
@@ -71,25 +98,25 @@ struct B {
     p.st_rate_a = rateA; p.st_rate_b = rateB; p.st_ramp = ramp; p.st_pitch = pitch; p.st_gate = gate; p.st_reverse = reverse; return *this;
   }
   B& hold(int rate) { p.st_hold_rate = rate; return *this; }
-  // FX slot in physical units (see tc_param_value)
+  // SPACE slot in physical units (see tc_param_value)
   B& fx(int slot, int type, std::initializer_list<double> v, double mix = 1.0) {
     tc_default_slot(type, &p.fx[slot]);
     int j = 0;
     for (double x : v) { if (j < TC_PARAMS) { p.fx[slot].p[j] = clampv(tc_param_norm(type, j, x), 0.0, 1.0); } ++j; }
     p.fx[slot].mix = mix; p.fx[slot].on = 1; return *this;
   }
-  B& fxg(double mix, double feedback = 0.0, double width = 0.5, int routing = TC_ROUTE_SERIAL) {
+  B& fxg(double mix, double feedback = 0.0, double width = 0.6, int routing = TC_ROUTE_SERIAL) {
     p.fx_mix = mix; p.fx_feedback = feedback; p.fx_width = width; p.fx_routing = routing; return *this;
   }
   B& cuts(double lo, double hi) { p.fx_lowcut = lo; p.fx_highcut = hi; return *this; }
+  B& glue(double g, double body = 0.2, double air = 0.1, double width = 0.55) { p.glue = g; p.body = body; p.air = air; p.width = width; return *this; }
   B& vol(double db) { p.volume_db = db; return *this; }
-  // the usual macros: 1 = TONE (cutoff), 2 = MOTION (wavetable position), 3 = SPACE (FX mix)
-  B& tone(double a = 0.45) { return r(FL_SRC_MACRO1, FL_DST_CUTOFF, a); }
-  B& morph(double a = 0.5) { r(FL_SRC_MACRO2, FL_DST_O1_POS, a); return r(FL_SRC_MACRO2, FL_DST_O2_POS, a); }
-  B& space(double a = 0.45) { return r(FL_SRC_MACRO3, FL_DST_FX_MIX, a); }
+  // the usual macros: 1 = TONE, 3 = SPACE
+  B& tone(double a = 0.4) { r(M1, D_CUT, a); return r(M1, A_TONE, a * 0.8); }
+  B& space(double a = 0.45) { return r(M3, D_FXMIX, a); }
 };
 
-// physical units for each FX module: { p1 .. p6 }
+// physical units for each SPACE module: { p1 .. p6 }
 #define REV(decay, size, tone, mod, pre, diff) TC_T_REVERB, { decay, size, tone, mod, pre, diff }
 #define DLY(beats, fb, tone, pitch, diffuse, spread) TC_T_DELAY, { beats, fb, tone, pitch, diffuse, spread }
 #define PIT(st, detune, grain, fb, tone, spacing) TC_T_PITCH, { st, detune, grain, fb, tone, spacing }
@@ -99,18 +126,11 @@ struct B {
 #define TAP(drive, wow, flutter, lofi, tone, noise) TC_T_TAPE, { drive, wow, flutter, lofi, tone, noise }
 #define CHO(rate, depth, voices, delay, tone, spread) TC_T_CHORUS, { rate, depth, voices, delay, tone, spread }
 #define RES(note, chord, decay, bright, spread, drive) TC_T_RESONATOR, { note, chord, decay, bright, spread, drive }
-
-// short names
-enum { W_BASIC = FL_W_BASIC, W_PULSE = FL_W_PULSE, W_SUPER = FL_W_SUPERSAW, W_VOCAL = FL_W_VOCAL, W_CHOIR = FL_W_CHOIR, W_GLASS = FL_W_GLASS,
-       W_ORGAN = FL_W_ORGAN, W_FM = FL_W_FM, W_SYNC = FL_W_SYNC, W_HOLLOW = FL_W_HOLLOW, W_DIGI = FL_W_DIGITAL, W_BELL = FL_W_BELL };
-enum { LP12 = FL_F_LP12, LP24 = FL_F_LP24, BP = FL_F_BP, HP = FL_F_HP, NOTCH = FL_F_NOTCH };
-enum { L1 = FL_SRC_LFO1, L2 = FL_SRC_LFO2, MENV = FL_SRC_MODENV, VEL = FL_SRC_VELOCITY, KEY = FL_SRC_KEY, WHEEL = FL_SRC_MODWHEEL,
-       TOUCH = FL_SRC_AFTERTOUCH, RND = FL_SRC_RANDOM, SEQ = FL_SRC_SEQ, M1 = FL_SRC_MACRO1, M2 = FL_SRC_MACRO2, M3 = FL_SRC_MACRO3, M4 = FL_SRC_MACRO4 };
-enum { SINE = TC_LFO_SINE, TRI = TC_LFO_TRIANGLE, SAWUP = TC_LFO_SAW_UP, SAWDN = TC_LFO_SAW_DOWN, SQR = TC_LFO_SQUARE, SH = TC_LFO_SH, SMOOTH = TC_LFO_SMOOTH };
-// LFO / sequencer divisions
-enum { D4BAR = 0, D2BAR, D1BAR, D2, D2T, D4, D4T, D8, D8T, D16, D16T, D32 };
-enum { AAH = FL_GS_AAH, OOH = FL_GS_OOH, EEH = FL_GS_EEH, CHOIR = FL_GS_CHOIR, WHISPER = FL_GS_WHISPER, GLASSV = FL_GS_GLASS };
-enum { VOICE = FL_G_VOICE, CLOUD = FL_G_CLOUD };
+// common rooms
+#define HALL REV(5.5, 140, 6500, 40, 30, 85)
+#define BIGHALL REV(9.0, 160, 6000, 50, 45, 90)
+#define PLATE REV(2.8, 90, 8000, 30, 10, 80)
+#define AIRY REV(4.0, 120, 9000, 45, 20, 85)
 
 typedef void (*Build)(B&);
 struct Preset { const char* group; const char* name; const char* info; const char* m[4]; int note; Build fn; };
@@ -118,503 +138,643 @@ struct Preset { const char* group; const char* name; const char* info; const cha
 #define P(group, name, info, m1, m2, m3, m4, note, body) { group, name, info, { m1, m2, m3, m4 }, note, [](B& b) { body; } }
 
 const Preset kPresets[] = {
-  // ---------------------------------------------------------------- START
-  P("START", "Flimmer", "Two detuned saws, a soft filter and a wide room: the place to start",
-    "TONE", "MORPH", "SPACE", "STUTTER", 60,
-    b.o1(W_SUPER, 0.3, 0.8, 5, 0.35).o2(W_BASIC, 0.66, 0.4, 1, 0.1, -1).filt(LP24, 3200, 0.2, 0.25).amp(8, 400, 0.75, 600).menv(2, 900, 0.2, 600)
-     .fx(0, CHO(0.5, 40, 3, 12, 0, 80), 0.5).fx(1, REV(2.8, 110, 7000, 35, 20, 75)).fxg(0.3).tone().morph().space()
-     .pattern("................").gesture(ST_RATE_16, ST_RATE_32, ST_RAMP_2).r(M4, FL_DST_STUTTER_MIX, 1.0); b.p.st_mix = 0.0),
-  P("START", "Singing Pad", "Saw pad with the built-in 'aah' singing on top: the synth and the voice together",
-    "TONE", "VOWEL", "SPACE", "AIR", 60,
-    b.o1(W_SUPER, 0.2, 0.55, 5, 0.3).voice(AAH, VOICE, 0.7, 0.35, 0.0, 1.0).filt(LP24, 4200, 0.12, 0.1).amp(250, 800, 0.85, 1400)
-     .fx(0, CHO(0.4, 40, 3, 14, 0, 90), 0.5).fx(1, REV(4.5, 130, 6500, 40, 30, 80)).fxg(0.35).tone().r(M2, FL_DST_G_POS, 0.5).space()
-     .r(M4, FL_DST_NOISE, 0.15).r(L2, FL_DST_G_POS, 0.04).lfo(1, SMOOTH, 0.3)),
+// ============================================================== START
+P("START", "Flimmer", "A struck note rings in a singing room, with a soft reversed echo of itself after each note",
+  "TONE", "REVERSE", "SPACE", "SHIMMER", 60,
+  b.ex(BURST, 0.8, 0.55, 30).A(ROOM, 0.68, 0.6, 0.65).Bb(STRING, 0.6, 0.55, 0.1, 0.55, 0, 0, 0.6)
+   .echo(0.35, D4, SAME, 1.0).filt(LP12, 9000).amp(1, 800, 1.0, 2500).fx(0, HALL).fxg(0.25).glue(0.35, 0.25, 0.15)
+   .tone().r(M2, D_ECHO, 0.6).space().r(M4, B_LVL, -0.4).r(M4, A_SHAPE, -0.3)),
+P("START", "Reverse Flimmer", "Every note swells in backwards and strikes forward on the beat",
+  "TONE", "SWELL", "SPACE", "BELL", 60,
+  b.ex(MALLET, 0.8, 0.55, 20).A(BODY, 0.62, 0.6, 0.15).Bb(ROOM, 0.7, 0.55, 0.6, 0.6)
+   .swell(1.0, D2, true).filt(LP12, 9000).amp(1, 800, 1.0, 2500).fx(0, HALL).fxg(0.25).glue(0.35, 0.25, 0.15)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, A_SHAPE, 0.5)),
 
-  // ---------------------------------------------------------------- PADS
-  P("PADS", "Aurora Pad", "Slow, wide supersaw pad that breathes with LFO 2",
-    "TONE", "MORPH", "SPACE", "BREATH", 60,
-    b.o1(W_SUPER, 0.4, 0.75, 7, 0.4).o2(W_HOLLOW, 0.5, 0.4, 3, 0.25, 1).filt(LP24, 2400, 0.18, 0.2).amp(600, 1200, 0.9, 2200).menv(900, 2000, 0.5, 2000)
-     .lfo(1, SMOOTH, 0.12).r(L2, FL_DST_CUTOFF, 0.18).fx(0, CHO(0.3, 35, 3, 16, 0, 90), 0.5).fx(1, REV(6, 140, 6000, 45, 40, 85)).fxg(0.38)
-     .tone().morph().space().r(M4, FL_DST_AMP, -0.0).r(M4, FL_DST_FX_FEEDBACK, 0.0)),
-  P("PADS", "Glass Cathedral", "Glass wavetable with octave shimmer in the tail",
-    "TONE", "MORPH", "SPACE", "SHIMMER", 60,
-    b.o1(W_GLASS, 0.3, 0.7, 3, 0.15).o2(W_BASIC, 0.0, 0.35, 1, 0.0, 1).filt(LP12, 7000, 0.05).amp(400, 1500, 0.8, 3000)
-     .fx(0, PIT(12, 8, 80, 30, 6000, 0), 0.3).fx(1, REV(7, 150, 7500, 50, 40, 90)).fxg(0.4, 0.2).tone().morph().space().r(M4, FL_DST_FX1_MIX, 0.6)),
-  P("PADS", "Warm Analog", "Classic two-saw pad, gently detuned, with a slow filter swell",
-    "TONE", "DETUNE", "SPACE", "SWELL", 60,
-    b.o1(W_BASIC, 0.66, 0.7, 3, 0.25).o2(W_BASIC, 0.66, 0.6, 3, 0.3, 0, 0, 7).filt(LP24, 1400, 0.2, 0.35).amp(500, 1000, 0.85, 1500).menv(1500, 2000, 0.6, 1500)
-     .fx(0, CHO(0.6, 50, 2, 10, 0, 90), 0.6).fx(1, REV(3.5, 110, 5000, 30, 20, 75)).fxg(0.3).tone().r(M2, FL_DST_DETUNE, 0.5).space().r(M4, FL_DST_CUTOFF, 0.0)
-     .r(M4, FL_DST_O1_LEVEL, 0.0)),
-  P("PADS", "Choir Of Waves", "Choir wavetable that opens from 'ooh' to 'aah' as you press harder or turn MORPH",
-    "TONE", "MORPH", "SPACE", "AIR", 60,
-    b.o1(W_CHOIR, 0.2, 0.8, 5, 0.25).o2(W_VOCAL, 0.6, 0.3, 3, 0.2).noise(0.03).filt(LP12, 5000, 0.05).amp(500, 1000, 0.9, 2000)
-     .r(VEL, FL_DST_O1_POS, 0.4).r(TOUCH, FL_DST_O1_POS, 0.3).fx(0, CHO(0.25, 40, 4, 18, 0, 100), 0.6).fx(1, REV(5, 140, 6500, 45, 30, 85)).fxg(0.4)
-     .tone().morph().space().r(M4, FL_DST_NOISE, 0.2)),
-  P("PADS", "Frozen Lake", "Hollow pad into a long reverb. FREEZE holds the chord while you play over it",
-    "TONE", "MORPH", "SPACE", "DRIFT", 57,
-    b.o1(W_HOLLOW, 0.3, 0.7, 5, 0.2).o2(W_GLASS, 0.5, 0.3, 1, 0.0, 1).filt(LP24, 3000, 0.1).amp(800, 2000, 0.8, 3000)
-     .fx(0, REV(12, 150, 5000, 60, 30, 90), 0.6).fx(1, CHO(0.2, 30, 2, 20, 0, 100), 0.5).fxg(0.5).tone().morph().space()
-     .lfo(1, SMOOTH, 0.08).r(M4, FL_DST_PITCH, 0.0).r(L2, FL_DST_O1_POS, 0.0).r(M4, FL_DST_DETUNE, 0.4)),
-  P("PADS", "Dream Strings", "String-like ensemble: saws with slow attack and a lush chorus",
-    "TONE", "DETUNE", "SPACE", "BOW", 60,
-    b.o1(W_SUPER, 0.1, 0.75, 7, 0.25).o2(W_PULSE, 0.3, 0.35, 3, 0.2).filt(LP24, 3800, 0.08, 0.1).amp(350, 800, 0.9, 900)
-     .lfo(0, SINE, 5.0).r(WHEEL, FL_DST_PITCH, 0.0).fx(0, CHO(0.8, 55, 4, 12, 0, 100), 0.7).fx(1, REV(3.2, 120, 6500, 35, 25, 80)).fxg(0.33)
-     .tone().r(M2, FL_DST_DETUNE, 0.5).space().r(M4, FL_DST_NOISE, 0.08)),
-  P("PADS", "Slow Bloom", "Starts dark and blooms open over four seconds",
-    "TONE", "MORPH", "SPACE", "BLOOM", 60,
-    b.o1(W_FM, 0.15, 0.7, 3, 0.2).o2(W_SUPER, 0.5, 0.4, 5, 0.3).filt(LP24, 400, 0.25, 0.6).amp(1200, 2000, 0.9, 2500).menv(4000, 3000, 0.8, 3000)
-     .r(MENV, FL_DST_O1_POS, 0.5).fx(0, DLY(1.5, 40, -0.3, 0, 60, 70), 0.4).fx(1, REV(6, 140, 6000, 45, 40, 85)).fxg(0.4).tone().morph().space()
-     .r(M4, FL_DST_FX_FEEDBACK, 0.3)),
-  P("PADS", "Vowel Drift", "Vocal wavetable slowly drifting through the vowels",
-    "TONE", "VOWEL", "SPACE", "SPEED", 60,
-    b.o1(W_VOCAL, 0.0, 0.8, 3, 0.2).o2(W_VOCAL, 0.5, 0.5, 3, 0.25, -1).filt(LP12, 6000, 0.05).amp(400, 1000, 0.9, 1800)
-     .lfo(0, TRI, 0.07).lfo(1, TRI, 0.05).r(L1, FL_DST_O1_POS, 0.5).r(L2, FL_DST_O2_POS, 0.5)
-     .fx(0, CHO(0.3, 35, 3, 15, 0, 90), 0.5).fx(1, REV(5, 130, 6000, 40, 30, 80)).fxg(0.35).tone().r(M2, FL_DST_O1_POS, 0.4).space().r(M4, FL_DST_LFO1_RATE, 0.8)),
-  P("PADS", "Tape Memory", "Soft pad through a warbly cassette: nostalgic and a bit worn",
-    "TONE", "MORPH", "SPACE", "WEAR", 60,
-    b.o1(W_BASIC, 0.45, 0.75, 3, 0.2).o2(W_ORGAN, 0.4, 0.3).filt(LP12, 2500, 0.05, 0.1).amp(300, 800, 0.85, 1200)
-     .fx(0, TAP(6, 35, 25, 15, 6000, -58), 1.0).fx(1, REV(3, 110, 4500, 30, 20, 70)).fxg(0.3).tone().morph().space()
-     .r(M4, FL_DST_FX1_P2, 0.5)),
-  P("PADS", "Polar Night", "Dark, low pad with sub and slow movement",
-    "TONE", "MORPH", "SPACE", "MOVE", 48,
-    b.o1(W_HOLLOW, 0.6, 0.7, 5, 0.3).o2(W_SUPER, 0.2, 0.35, 3, 0.2, -1).sub(0.3).filt(LP24, 900, 0.3, 0.2).amp(900, 1500, 0.9, 2500)
-     .lfo(1, SMOOTH, 0.15).r(L2, FL_DST_CUTOFF, 0.2).fx(0, REV(8, 150, 3500, 50, 40, 90), 0.6).fxg(0.4).tone().morph().space().r(M4, FL_DST_LFO2_RATE, 0.8)),
-  P("PADS", "Shimmer Rise", "Pad with a spiralling octave shimmer that grows with SHIMMER",
-    "TONE", "MORPH", "SPACE", "SHIMMER", 60,
-    b.o1(W_SUPER, 0.3, 0.7, 5, 0.3).filt(LP24, 3500, 0.1).amp(500, 1200, 0.85, 2500)
-     .fx(0, PIT(12, 5, 90, 35, 7000, 0), 0.25).fx(1, REV(4, 140, 7000, 40, 30, 90)).fxg(0.4, 0.25).tone().morph().space()
-     .r(M4, FL_DST_FX1_MIX, 0.5).r(M4, FL_DST_FX_FEEDBACK, 0.25)),
-  P("PADS", "Organ Haze", "Drawbar organ smeared by chorus and a big room",
-    "TONE", "DRAWBARS", "SPACE", "SPIN", 60,
-    b.o1(W_ORGAN, 0.6, 0.8, 1).filt(LP12, 8000, 0.0).amp(60, 400, 1.0, 600).velAmp(0.2)
-     .fx(0, CHO(5.5, 30, 2, 8, 0, 100), 0.6).fx(1, REV(3.5, 120, 5000, 30, 20, 80)).fxg(0.3).tone().r(M2, FL_DST_O1_POS, 0.4).space().r(M4, FL_DST_FX1_P1, 0.4)),
-  P("PADS", "Broken Halo", "Wide pad, reverse swells and a slow tape wobble",
-    "TONE", "MORPH", "SPACE", "REVERSE", 60,
-    b.o1(W_GLASS, 0.5, 0.6, 5, 0.3).o2(W_SUPER, 0.2, 0.5, 3, 0.25).filt(LP24, 4000, 0.1).amp(300, 900, 0.85, 1800)
-     .fx(0, RVS(2.0, 30, 0.1, 60, 20, 50), 0.4).fx(1, REV(4, 130, 6500, 40, 30, 85)).fx(2, TAP(2, 20, 10, 0, 9000, -120)).fxg(0.4).tone().morph().space()
-     .r(M4, FL_DST_FX1_MIX, 0.5)),
-  P("PADS", "Ether Wash", "Noise-tinged pad for intros and transitions",
-    "TONE", "MORPH", "SPACE", "AIR", 60,
-    b.o1(W_CHOIR, 0.6, 0.6, 5, 0.3).noise(0.12).filt(BP, 1800, 0.35, 0.2).amp(900, 1500, 0.9, 3000)
-     .lfo(0, SMOOTH, 0.2).r(L1, FL_DST_CUTOFF, 0.25).fx(0, REV(9, 150, 7000, 50, 40, 90), 0.7).fxg(0.5).tone().morph().space().r(M4, FL_DST_NOISE, 0.3)),
+// ============================================================== REVERSE
+P("REVERSE", "Backwards Piano", "A piano-like string, then the same note played backwards a half note later",
+  "TONE", "BACKWARDS", "SPACE", "HAMMER", 60,
+  b.ex(MALLET, 0.85, 0.5, 15).A(STRING, 0.62, 0.6, 0.15).Bb(BODY, 0.5, 0.55, 0.0, 0.35)
+   .echo(0.85, D2, SAME, 0.55).filt(LP12, 8000).amp(1, 900, 1.0, 2000).fx(0, PLATE).fxg(0.2).glue(0.35)
+   .tone().r(M2, D_ECHO, 0.3).r(M2, D_AMP, 0.0).space().r(M4, D_COLOR, 0.4)),
+P("REVERSE", "Reverse Reverb Keys", "The room tail comes first, rising into the note, which strikes on the quarter",
+  "TONE", "SWELL", "SPACE", "ROOM", 60,
+  b.ex(MALLET, 0.8, 0.55, 18).A(ROOM, 0.75, 0.6, 0.55).Bb(STRING, 0.55, 0.6, 0.1, 0.5)
+   .swell(1.0, D4, true).filt(LP12, 9000).amp(1, 900, 1.0, 2200).fx(0, PLATE).fxg(0.2).glue(0.35)
+   .tone().r(M2, D_SWELL, -0.7).space().r(M4, A_DEC, 0.2)),
+P("REVERSE", "Suck Back Pad", "A breathy room that inhales over a bar, with an octave-up reversed echo",
+  "TONE", "INHALE", "SPACE", "SPARKLE", 60,
+  b.ex(BREATH, 0.8, 0.45, 300, 0.9).A(ROOM, 0.82, 0.55, 0.5).swell(1.0, D1BAR, false).echo(0.4, D2, UP, 1.0)
+   .filt(LP12, 7000).amp(5, 1000, 1.0, 3000).fx(0, BIGHALL).fxg(0.3).glue(0.3, 0.2, 0.2, 0.65)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, D_ECHO, 0.5)),
+P("REVERSE", "Tape Rewind Pluck", "A pluck that rewinds itself an eighth later, through worn tape",
+  "TONE", "REWIND", "SPACE", "WEAR", 60,
+  b.ex(PLUCK, 0.85, 0.6, 30).A(STRING, 0.5, 0.6, 0.05).echo(1.0, D8, SAME, 0.7)
+   .filt(LP12, 9000).amp(1, 700, 1.0, 1200).fx(0, TAP(6, 35, 25, 20, 6000, -45)).fx(1, PLATE, 0.6).fxg(0.35).glue(0.35)
+   .tone().r(M2, D_ECHO, -0.5).space().r(M4, D_FX1MIX, 0.6)),
+P("REVERSE", "Reverse Choir", "A sung 'aah' that swells in backwards and lands on the half note",
+  "TONE", "SWELL", "SPACE", "ECHO", 60,
+  b.ex(VOICE, 0.8, 0.5, 120, 0.9).voice(AAH, 0.3, 0.0, 1.0).dry(0.5).A(ROOM, 0.72, 0.55, 0.45, 0.7)
+   .swell(0.9, D2, false).echo(0.3, D4, SAME).filt(LP12, 8000).amp(10, 1000, 1.0, 2000).fx(0, HALL).fxg(0.3).glue(0.3)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, D_ECHO, 0.6)),
+P("REVERSE", "Inhale Bells", "Bells heard backwards, rising into a forward strike on the half note",
+  "TONE", "SWELL", "SPACE", "METAL", 72,
+  b.ex(MALLET, 0.85, 0.7, 10).A(BODY, 0.7, 0.65, 0.66).Bb(ROOM, 0.7, 0.6, 0.7, 0.45, 1)
+   .swell(1.0, D2, true).filt(LP12, 12000).amp(1, 1000, 1.0, 2500).fx(0, HALL).fxg(0.25).glue(0.3, 0.1, 0.25)
+   .tone().r(M2, D_SWELL, -0.7).space().r(M4, A_SHAPE, 0.3)),
+P("REVERSE", "Backmasked Strings", "Bowed strings with their own reversed shadow a half note behind",
+  "TONE", "SHADOW", "SPACE", "BOW", 55,
+  b.ex(BOW, 0.8, 0.45, 200, 0.85).A(STRING, 0.7, 0.5, 0.1).Bb(ROOM, 0.7, 0.5, 0.5, 0.4).echo(0.8, D2, SAME, 0.35)
+   .filt(LP12, 6500).amp(60, 1000, 1.0, 1500).fx(0, HALL).fxg(0.3).glue(0.35)
+   .tone().r(M2, D_ECHO, 0.2).r(M2, FL_DST_EX_LEVEL, 0.0).space().r(M4, D_SUS, 0.3)),
+P("REVERSE", "Rewind Glass", "Glass partials rising backwards, with octave-up reversed echoes",
+  "TONE", "REWIND", "SPACE", "SHIMMER", 72,
+  b.ex(MALLET, 0.8, 0.85, 8).A(BODY, 0.65, 0.8, 1.0).Bb(SHIMMER, 0.6, 0.6, 0.6, 0.35)
+   .swell(0.9, D4, false).echo(0.5, D8, UP).filt(LP12, 14000).amp(1, 1000, 1.0, 2500).fx(0, AIRY).fxg(0.3).glue(0.3, 0.0, 0.3)
+   .tone().r(M2, D_ECHO, 0.4).space().r(M4, B_LVL, 0.4)),
+P("REVERSE", "Swell And Strike", "A string and room swell in over a half note, then hit forward",
+  "TONE", "SWELL", "SPACE", "ROOM", 57,
+  b.ex(BURST, 0.85, 0.55, 30).A(STRING, 0.6, 0.6, 0.1).Bb(ROOM, 0.72, 0.55, 0.6, 0.55)
+   .swell(1.0, D2, true).filt(LP12, 9000).amp(1, 800, 1.0, 2000).fx(0, PLATE).fxg(0.25).glue(0.35)
+   .tone().r(M2, D_SWELL, -0.7).space().r(M4, B_LVL, 0.3)),
+P("REVERSE", "Reverse Shimmer", "Plucks spiralling up an octave, each answered by an octave-up reversed echo",
+  "TONE", "BACKWARDS", "SPACE", "SPIRAL", 60,
+  b.ex(PLUCK, 0.8, 0.6, 30).A(SHIMMER, 0.62, 0.6, 0.6).echo(0.7, D4, UP, 0.9)
+   .filt(LP12, 11000).amp(1, 900, 1.0, 2500).fx(0, AIRY).fxg(0.3).glue(0.3, 0.1, 0.2)
+   .tone().r(M2, D_ECHO, 0.3).space().r(M4, A_DEC, 0.3)),
+P("REVERSE", "Palindrome", "Each note plays forward, then turns around and plays itself backwards",
+  "TONE", "BACKWARDS", "SPACE", "BODY", 60,
+  b.ex(MALLET, 0.85, 0.6, 12).A(BODY, 0.6, 0.6, 0.05).echo(0.9, D4, SAME, 1.0)
+   .filt(LP12, 10000).amp(1, 800, 1.0, 2000).fx(0, PLATE).fxg(0.2).glue(0.35)
+   .tone().r(M2, D_ECHO, 0.1).space().r(M4, A_SHAPE, 0.4)),
+P("REVERSE", "Ghost Reverse", "A breathed vowel and its reversed ghost a whole bar later",
+  "TONE", "GHOST", "SPACE", "VOWEL", 57,
+  b.ex(BREATH, 0.8, 0.5, 150, 0.85).A(VOWEL, 0.6, 0.55, 0.75).Bb(ROOM, 0.75, 0.5, 0.4, 0.45).echo(0.8, D1BAR, SAME, 0.8)
+   .filt(LP12, 7000).amp(30, 1000, 1.0, 1800).fx(0, BIGHALL).fxg(0.3).glue(0.3)
+   .tone().r(M2, D_ECHO, 0.2).space().r(M4, A_SHAPE, -0.5)),
+P("REVERSE", "Backwards Harp", "Harp-like plucks reversed on the eighth-note triplet",
+  "TONE", "BACKWARDS", "SPACE", "STIFF", 67,
+  b.ex(PLUCK, 0.85, 0.65, 25).A(STRING, 0.62, 0.65, 0.2).echo(0.85, D8T, SAME, 0.75)
+   .filt(LP12, 11000).amp(1, 800, 1.0, 2000).fx(0, HALL).fxg(0.25).glue(0.3)
+   .tone().r(M2, D_ECHO, 0.15).space().r(M4, A_SHAPE, 0.5)),
+P("REVERSE", "Reverse Gate Pad", "A supersaw comb that swells backwards on every quarter, through a reverse delay",
+  "TONE", "SWELL", "SPACE", "REVERSE FX", 60,
+  b.ex(WAVE, 0.7, 0.5, 30, 0.8).wave(W_SUPER, 0.2, 5, 0.3).dry(0.3).A(COMB, 0.5, 0.55, 0.2, 0.6)
+   .swell(1.0, D4, false).filt(LP24, 5000, 0.2).amp(5, 1000, 1.0, 1500)
+   .fx(0, RVS(1.0, 30, 0.0, 60, 20, 60), 0.4).fx(1, HALL, 0.6).fxg(0.4).glue(0.35, 0.2, 0.1, 0.65)
+   .tone().r(M2, D_SWELL, -0.5).space().r(M4, D_FX1MIX, 0.6)),
+P("REVERSE", "Reverse Delay Mallets", "Mallets into a tempo-locked reverse delay: every echo comes backwards",
+  "TONE", "BACKWARDS", "SPACE", "FEEDBACK", 64,
+  b.ex(MALLET, 0.85, 0.6, 12).A(BODY, 0.55, 0.6, 0.33).Bb(STRING, 0.45, 0.6, 0.1, 0.4)
+   .filt(LP12, 10000).amp(1, 800, 1.0, 1800).fx(0, RVS(0.5, 45, 0.1, 50, 20, 70), 0.7).fx(1, PLATE, 0.5).fxg(0.45).glue(0.3)
+   .tone().r(M2, D_FX1MIX, 0.3).space().r(M4, D_FX1, 0.3)),
+P("REVERSE", "Rising Ashes", "Crackling dust into a grain cloud that inhales over a bar, with a reversed echo an octave down",
+  "TONE", "INHALE", "SPACE", "CLOUD", 60,
+  b.ex(DUST, 0.8, 0.6, 200, 0.8).dens(0.5).A(CLOUD, 0.8, 0.6, 0.5).swell(0.9, D1BAR, false).echo(0.45, D2, DOWN)
+   .filt(LP12, 9000).amp(5, 1000, 1.0, 2500).fx(0, BIGHALL).fxg(0.3).glue(0.3)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, A_SHAPE, 0.4)),
+P("REVERSE", "Reverse Swell Strings", "Bowed strings that swell in backwards over a quarter note and keep singing",
+  "TONE", "SWELL", "SPACE", "ROOM", 57,
+  b.ex(BOW, 0.8, 0.45, 150, 0.85).A(STRING, 0.65, 0.5, 0.1).Bb(ROOM, 0.7, 0.5, 0.6, 0.45)
+   .swell(1.0, D4, false).filt(LP12, 6500).amp(5, 1000, 1.0, 1500).fx(0, HALL).fxg(0.3).glue(0.35)
+   .tone().r(M2, D_SWELL, -0.7).space().r(M4, B_LVL, 0.4)),
 
-  // ---------------------------------------------------------------- KEYS
-  P("KEYS", "Electric Glow", "Soft electric piano made from FM, with a little tremolo",
-    "TONE", "BELL", "SPACE", "TREMOLO", 60,
-    b.o1(W_FM, 0.15, 0.8).o2(W_BASIC, 0.0, 0.4, 1, 0, 0).filt(LP12, 5000, 0.0, 0.2, 0, 0.6, 0.4).amp(2, 1800, 0.25, 500).menv(1, 400, 0.0, 300)
-     .r(MENV, FL_DST_O1_POS, 0.35).r(VEL, FL_DST_O1_POS, 0.2).lfo(0, SINE, 4.5).fx(0, CHO(0.7, 30, 2, 10, 0, 80), 0.4).fx(1, REV(1.8, 90, 6000, 20, 10, 60)).fxg(0.25)
-     .tone().r(M2, FL_DST_O1_POS, 0.4).space().r(M4, FL_DST_AMP, 0.0)),
-  P("KEYS", "Wurly Dream", "Reedy keys with a bit of drive",
-    "TONE", "BITE", "SPACE", "DRIVE", 60,
-    b.o1(W_HOLLOW, 0.7, 0.8).o2(W_FM, 0.3, 0.3).filt(LP12, 3000, 0.1, 0.3, 0.15, 0.6, 0.5).amp(2, 1200, 0.35, 400).menv(1, 300, 0.0, 200)
-     .fx(0, TAP(4, 8, 5, 0, 9000, -120), 1.0).fx(1, REV(1.5, 80, 5000, 20, 10, 60)).fxg(0.22).tone().r(M2, FL_DST_O1_POS, 0.3).space().r(M4, FL_DST_DRIVE, 0.5)),
-  P("KEYS", "Soft Felt", "Muted, felt-like piano tone",
-    "TONE", "MORPH", "SPACE", "FELT", 60,
-    b.o1(W_BASIC, 0.2, 0.8).o2(W_BELL, 0.0, 0.25, 1, 0, 1).noise(0.02).filt(LP12, 1800, 0.0, 0.35, 0, 0.7, 0.6).amp(2, 2500, 0.0, 700).menv(1, 250, 0.0, 200)
-     .fx(0, REV(2.2, 90, 4000, 20, 15, 70), 0.5).fx(1, TAP(1, 5, 3, 0, 7000, -62)).fxg(0.3).tone().morph().space().r(M4, FL_DST_CUTOFF, -0.3)),
-  P("KEYS", "Digital Keys", "Bright, glassy digital keys",
-    "TONE", "MORPH", "SPACE", "CRUNCH", 64,
-    b.o1(W_DIGI, 0.2, 0.7).o2(W_GLASS, 0.4, 0.5).filt(LP12, 7000, 0.05, 0.1, 0, 0.5, 0.4).amp(1, 1500, 0.3, 500)
-     .fx(0, DLY(0.75, 25, 0.2, 0, 20, 60), 0.3).fx(1, REV(2, 100, 8000, 25, 10, 70)).fxg(0.3).tone().morph().space().r(M4, FL_DST_O1_POS, 0.6)),
-  P("KEYS", "Organ Club", "Punchy drawbar organ with a fast rotor chorus",
-    "TONE", "DRAWBARS", "SPACE", "ROTOR", 60,
-    b.o1(W_ORGAN, 0.85, 0.8).filt(LP12, 9000, 0.0).amp(4, 200, 1.0, 120).velAmp(0.0).fx(0, CHO(6.5, 25, 2, 6, 0, 100), 0.5).fx(1, TAP(5, 0, 0, 0, 12000, -120))
-     .fx(2, REV(1.2, 70, 6000, 10, 5, 60), 0.4).fxg(0.4).tone().r(M2, FL_DST_O1_POS, -0.4).space().r(M4, FL_DST_FX1_MIX, 0.5)),
-  P("KEYS", "Toy Box", "Small music-box keys with a little wow",
-    "TONE", "MORPH", "SPACE", "WOBBLE", 72,
-    b.o1(W_BELL, 0.4, 0.7).o2(W_BASIC, 0.33, 0.3, 1, 0, 1).filt(LP12, 9000).amp(1, 1200, 0.0, 800)
-     .fx(0, TAP(2, 30, 20, 10, 8000, -60), 1.0).fx(1, REV(2.5, 90, 7000, 30, 15, 70)).fxg(0.3).tone().morph().space().r(M4, FL_DST_FX1_P2, 0.5)),
-  P("KEYS", "Clav Funk", "Snappy pulse keys for funky chords",
-    "TONE", "WIDTH", "SPACE", "WAH", 60,
-    b.o1(W_PULSE, 0.6, 0.8).filt(BP, 1500, 0.4, 0.4, 0.2, 0.5, 0.6).amp(1, 350, 0.0, 120).menv(1, 200, 0.0, 120).velAmp(0.8)
-     .fx(0, FLT(1500, 40, 0.0, 3, 3, 0), 0.0).fx(1, REV(1.0, 60, 6000, 10, 5, 50), 0.3).fxg(0.4).tone(0.15).r(M2, FL_DST_O1_POS, 0.35).space().r(M4, FL_DST_FX1_MIX, 1.0)),
-  P("KEYS", "Vocal Keys", "Keys that sing: a short sung 'aah' on every note",
-    "TONE", "VOWEL", "SPACE", "BODY", 60,
-    b.o1(W_FM, 0.1, 0.5).voice(AAH, VOICE, 0.8, 0.25, 1.0, 1.0).filt(LP12, 6000, 0.0, 0.1).amp(2, 1600, 0.2, 500)
-     .fx(0, REV(2.0, 100, 6500, 25, 15, 70), 0.5).fxg(0.3).tone().r(M2, FL_DST_G_FORMANT, -0.6).space().r(M4, FL_DST_O1_LEVEL, 0.4)),
-  P("KEYS", "Stage Bells", "Electric piano with a bell on top for ballads",
-    "TONE", "BELL", "SPACE", "CHORUS", 60,
-    b.o1(W_FM, 0.25, 0.75).o2(W_BELL, 0.3, 0.3, 1, 0, 1).filt(LP12, 6500, 0.0, 0.1, 0, 0.5, 0.5).amp(2, 2200, 0.2, 700)
-     .fx(0, CHO(0.5, 35, 2, 12, 0, 90), 0.4).fx(1, REV(2.5, 100, 6500, 25, 15, 70)).fxg(0.28).tone().r(M2, FL_DST_O2_LEVEL, 0.5).space().r(M4, FL_DST_FX1_MIX, 0.6)),
-  P("KEYS", "Lo-Fi Upright", "Dusty keys for lo-fi beats",
-    "TONE", "MORPH", "SPACE", "DUST", 60,
-    b.o1(W_BASIC, 0.3, 0.8).o2(W_HOLLOW, 0.2, 0.3).noise(0.02).filt(LP12, 2200, 0.0, 0.3, 0, 0.6, 0.5).amp(2, 2000, 0.1, 400)
-     .fx(0, TAP(5, 25, 15, 35, 5000, -52), 1.0).fx(1, REV(1.5, 80, 4000, 20, 10, 60), 0.4).fxg(0.35).tone().morph().space().r(M4, FL_DST_FX1_P1, 0.4)),
+// ============================================================== ROOMS (the room is the instrument)
+P("ROOMS", "Cathedral Breath", "Breath in a vast stone room that sings the chord back",
+  "TONE", "SING", "SPACE", "OCTAVE", 60,
+  b.ex(BREATH, 0.8, 0.45, 250, 0.85).A(ROOM, 0.85, 0.5, 0.5).Bb(ROOM, 0.7, 0.6, 0.6, 0.4, 1)
+   .filt(LP12, 7000).amp(40, 1000, 1.0, 3500).fx(0, BIGHALL).fxg(0.25).glue(0.3, 0.2, 0.15, 0.65)
+   .tone().r(M2, A_SHAPE, 0.5).space().r(M4, B_LVL, 0.4)),
+P("ROOMS", "Singing Hall", "A struck noise that the hall turns into a clear tone",
+  "TONE", "SING", "SPACE", "DECAY", 60,
+  b.ex(BURST, 0.85, 0.55, 40).A(ROOM, 0.75, 0.6, 0.8).filt(LP12, 9000).amp(1, 1000, 1.0, 3000).fx(0, HALL).fxg(0.2).glue(0.3)
+   .tone().r(M2, A_SHAPE, 0.2).space().r(M4, A_DEC, 0.2)),
+P("ROOMS", "Stone Chapel", "Mallets in a small stone room with a low wooden bar under it",
+  "TONE", "SING", "SPACE", "WOOD", 57,
+  b.ex(MALLET, 0.85, 0.5, 15).A(ROOM, 0.68, 0.5, 0.6).Bb(BODY, 0.5, 0.45, 0.33, 0.35, -1)
+   .filt(LP12, 8000).amp(1, 900, 1.0, 2500).fx(0, PLATE).fxg(0.2).glue(0.35, 0.3)
+   .tone().r(M2, A_SHAPE, 0.4).space().r(M4, B_LVL, 0.5)),
+P("ROOMS", "Glass Room", "A bright room of glass: every hit rings in high, clear partials",
+  "TONE", "SING", "SPACE", "GLASS", 72,
+  b.ex(MALLET, 0.8, 0.85, 8).A(ROOM, 0.72, 0.85, 0.85).Bb(BODY, 0.65, 0.8, 1.0, 0.35)
+   .filt(LP12, 14000).amp(1, 1000, 1.0, 3000).fx(0, AIRY).fxg(0.25).glue(0.3, 0.0, 0.3)
+   .tone().r(M2, A_SHAPE, 0.15).space().r(M4, B_LVL, 0.5)),
+P("ROOMS", "Fog Room", "A dark, foggy wash with the tone deep inside it",
+  "TONE", "SING", "SPACE", "FOG", 55,
+  b.ex(BREATH, 0.8, 0.3, 300, 0.9).A(ROOM, 0.9, 0.35, 0.3).filt(LP24, 3500, 0.15).amp(60, 1000, 1.0, 4000)
+   .lfo(1, SMOOTH, 0.08).r(L2, D_CUT, 0.15).fx(0, BIGHALL).fxg(0.3).glue(0.3, 0.3, 0.0, 0.7)
+   .tone(0.5).r(M2, A_SHAPE, 0.6).space().r(M4, D_SUS, 0.2)),
+P("ROOMS", "Choir Room", "The built-in choir sung into a room that keeps the chord",
+  "TONE", "SING", "SPACE", "VOICES", 60,
+  b.ex(VOICE, 0.8, 0.5, 100, 0.9).voice(CHOIR, 0.3, 0.0, 1.0).dry(0.45).A(ROOM, 0.8, 0.55, 0.5, 0.7)
+   .filt(LP12, 8000).amp(30, 1000, 1.0, 3000).fx(0, HALL).fxg(0.25).glue(0.3)
+   .tone().r(M2, A_SHAPE, 0.4).space().r(M4, D_DRY, 0.4)),
+P("ROOMS", "Infinite Hall", "A bowed room that almost never stops ringing; FREEZE holds it forever",
+  "TONE", "SING", "SPACE", "BOW", 57,
+  b.ex(BOW, 0.7, 0.4, 300, 0.7).A(ROOM, 0.98, 0.5, 0.7).filt(LP12, 7000).amp(80, 1000, 1.0, 6000)
+   .fx(0, BIGHALL).fxg(0.25).glue(0.3, 0.2, 0.1, 0.7)
+   .tone().r(M2, A_SHAPE, 0.3).space().r(M4, D_SUS, 0.3)),
+P("ROOMS", "Wooden Room", "A small, warm room with a plucked string in it",
+  "TONE", "SING", "SPACE", "STRING", 60,
+  b.ex(MALLET, 0.85, 0.5, 15).A(ROOM, 0.48, 0.4, 0.7).Bb(STRING, 0.5, 0.55, 0.1, 0.45)
+   .filt(LP12, 8000).amp(1, 800, 1.0, 1500).fx(0, PLATE, 0.6).fxg(0.15).glue(0.35, 0.3)
+   .tone().r(M2, A_SHAPE, 0.3).space().r(M4, B_LVL, 0.5)),
+P("ROOMS", "Room Of Strings", "A string whose ring feeds a singing room",
+  "TONE", "SING", "SPACE", "DECAY", 55,
+  b.ex(BURST, 0.85, 0.6, 30).A(STRING, 0.6, 0.6, 0.1).Bb(ROOM, 0.78, 0.55, 0.6, 0.7).serial(0.2)
+   .filt(LP12, 9000).amp(1, 900, 1.0, 2500).fx(0, HALL, 0.6).fxg(0.2).glue(0.35)
+   .tone().r(M2, B_SHAPE, 0.4).space().r(M4, B_DEC, 0.2)),
+P("ROOMS", "Submerged", "A room under water: slow, dark and moving",
+  "TONE", "SING", "SPACE", "DEPTH", 55,
+  b.ex(BREATH, 0.8, 0.35, 250, 0.85).A(ROOM, 0.82, 0.35, 0.6).filt(LP24, 2200, 0.25).amp(50, 1000, 1.0, 3500)
+   .lfo(0, SINE, 0.15).r(L1, D_CUT, 0.2).r(L1, A_PITCH, 0.004).fx(0, CHO(0.25, 50, 3, 15, 0, 90), 0.6).fx(1, BIGHALL).fxg(0.35).glue(0.3, 0.3, -0.2, 0.7)
+   .tone(0.5).r(M2, A_SHAPE, 0.4).space().r(M4, D_FX1MIX, 0.4)),
+P("ROOMS", "Dust Hall", "Crackles in a long hall that turn into a quiet chord",
+  "TONE", "SING", "SPACE", "DENSITY", 60,
+  b.ex(DUST, 0.8, 0.55, 150, 0.8).dens(0.35).A(ROOM, 0.85, 0.55, 0.65).filt(LP12, 9000).amp(5, 1000, 1.0, 3500)
+   .fx(0, BIGHALL).fxg(0.25).glue(0.3)
+   .tone().r(M2, A_SHAPE, 0.35).space().r(M4, FL_DST_EX_SUSTAIN, 0.2)),
+P("ROOMS", "Organ Loft", "A drawbar organ played into a high, singing loft",
+  "TONE", "SING", "SPACE", "PIPES", 60,
+  b.ex(WAVE, 0.7, 0.5, 40, 0.8).wave(W_ORGAN, 0.4, 1, 0.0).dry(0.45).A(ROOM, 0.78, 0.55, 0.4, 0.6)
+   .filt(LP12, 7000).amp(15, 1000, 1.0, 2500).fx(0, HALL).fxg(0.25).glue(0.35, 0.2)
+   .tone().r(M2, A_SHAPE, 0.5).space().r(M4, D_DRY, 0.4)),
 
-  // ---------------------------------------------------------------- PLUCKS
-  P("PLUCKS", "Crystal Pluck", "Short glass pluck with a dotted-eighth echo",
-    "TONE", "MORPH", "SPACE", "ECHO", 64,
-    b.o1(W_GLASS, 0.3, 0.7, 3, 0.15).o2(W_BASIC, 0.66, 0.3).filt(LP24, 900, 0.2, 0.7).amp(1, 450, 0.0, 350).menv(1, 250, 0.0, 200)
-     .fx(0, DLY(0.75, 40, -0.2, 0, 20, 70), 0.4).fx(1, REV(2.2, 100, 7000, 25, 10, 70)).fxg(0.35).tone().morph().space().r(M4, FL_DST_FX1_MIX, 0.5)),
-  P("PLUCKS", "Pop Pluck", "Bright supersaw pluck for chords and hooks",
-    "TONE", "MORPH", "SPACE", "LENGTH", 64,
-    b.o1(W_SUPER, 0.3, 0.8, 5, 0.3).filt(LP24, 600, 0.25, 0.75).amp(1, 300, 0.0, 250).menv(1, 220, 0.0, 200)
-     .fx(0, DLY(0.5, 25, 0.0, 0, 10, 80), 0.25).fx(1, REV(1.6, 90, 8000, 20, 10, 65)).fxg(0.3).tone().morph().space().r(M4, FL_DST_CUTOFF, 0.2)),
-  P("PLUCKS", "Kalimba Drops", "Woody, bell-like plucks",
-    "TONE", "MORPH", "SPACE", "DROPS", 64,
-    b.o1(W_BELL, 0.1, 0.8).o2(W_BASIC, 0.0, 0.4, 1, 0, 1).filt(LP12, 4500, 0.0, 0.2, 0, 0.6, 0.5).amp(1, 700, 0.0, 600)
-     .fx(0, DLY(0.375, 30, 0.2, 0, 0, 90), 0.3).fx(1, REV(1.8, 80, 6000, 20, 10, 60)).fxg(0.3).tone().morph().space().r(M4, FL_DST_FX1_MIX, 0.6)),
-  P("PLUCKS", "Stutter Pluck", "A pluck chopped into 1/16 repeats by the STUTTER pattern",
-    "TONE", "MORPH", "SPACE", "CHOP", 64,
-    b.o1(W_PULSE, 0.4, 0.8, 3, 0.2).filt(LP24, 1200, 0.2, 0.6).amp(1, 600, 0.0, 400).menv(1, 400, 0.0, 300)
-     .pattern("6...6.6.....6.33").gesture(ST_RATE_16, ST_RATE_16, ST_RAMP_4, 0, 0.7).fx(0, REV(1.5, 90, 7000, 20, 10, 65)).fxg(0.25)
-     .tone().morph().space().r(M4, FL_DST_STUTTER_MIX, 1.0); b.p.st_mix = 0.0),
-  P("PLUCKS", "Harp Light", "Soft harp-like pluck with resonator strings",
-    "TONE", "MORPH", "SPACE", "STRINGS", 60,
-    b.o1(W_HOLLOW, 0.2, 0.8).o2(W_GLASS, 0.1, 0.25, 1, 0, 1).filt(LP12, 3000, 0.0, 0.4, 0, 0.7, 0.4).amp(1, 1200, 0.0, 900).menv(1, 300, 0, 300)
-     .fx(0, RES(45, 4, 2.0, 6000, 60, 0), 0.2).fx(1, REV(2.5, 110, 7000, 30, 15, 75)).fxg(0.35).tone().morph().space().r(M4, FL_DST_FX1_MIX, 0.6)),
-  P("PLUCKS", "Vocal Chop", "A short sung syllable on every note: vocal chop melodies",
-    "TONE", "VOWEL", "SPACE", "FORMANT", 60,
-    b.noO1().voice(AAH, VOICE, 0.9, 0.3, 1.0, 1.0, 0, 90, 0.0, 0).filt(LP12, 9000, 0.0).amp(1, 380, 0.0, 150)
-     .fx(0, DLY(0.75, 30, 0.1, 0, 10, 70), 0.3).fx(1, REV(1.8, 100, 7000, 25, 10, 70)).fxg(0.3).tone().r(M2, FL_DST_G_POS, 0.5).space()
-     .r(M4, FL_DST_G_FORMANT, -0.7)),
-  P("PLUCKS", "Synced Pluck", "Hard-sync sweep pluck, very bright",
-    "TONE", "SWEEP", "SPACE", "BITE", 64,
-    b.o1(W_SYNC, 0.6, 0.8).o2(W_BASIC, 0.66, 0.3, 1, 0, -1).filt(LP24, 2500, 0.2, 0.4).amp(1, 350, 0.0, 250).menv(1, 300, 0.0, 200)
-     .r(MENV, FL_DST_O1_POS, 0.4).fx(0, DLY(0.5, 25, 0, 0, 10, 60), 0.25).fx(1, REV(1.5, 90, 8000, 20, 10, 60)).fxg(0.3)
-     .tone().r(M2, FL_DST_O1_POS, 0.4).space().r(M4, FL_DST_DRIVE, 0.6)),
-  P("PLUCKS", "Glitter Rain", "Grain-scattered plucks that sparkle",
-    "TONE", "MORPH", "SPACE", "GLITTER", 72,
-    b.o1(W_GLASS, 0.6, 0.7).filt(LP12, 8000).amp(1, 500, 0.0, 400).fx(0, GRN(60, 20, 12, 300, 30, 3), 0.3).fx(1, REV(3, 120, 8000, 30, 20, 80)).fxg(0.4)
-     .tone().morph().space().r(M4, FL_DST_FX1_MIX, 0.6)),
-  P("PLUCKS", "Muted Guitar", "Short, muted, slightly percussive",
-    "TONE", "MORPH", "SPACE", "MUTE", 55,
-    b.o1(W_HOLLOW, 0.5, 0.8).noise(0.08).filt(LP12, 1500, 0.15, 0.6, 0.1).amp(1, 220, 0.0, 120).menv(1, 120, 0.0, 100)
-     .fx(0, REV(1.0, 60, 5000, 10, 5, 50), 0.3).fxg(0.2).tone().morph().space().r(M4, FL_DST_CUTOFF, -0.3)),
-  P("PLUCKS", "Ping Pong Bloom", "Pluck into ping-pong echoes that rise a fifth each repeat",
-    "TONE", "MORPH", "SPACE", "RISE", 64,
-    b.o1(W_FM, 0.3, 0.75).filt(LP24, 1500, 0.15, 0.5).amp(1, 400, 0.0, 300).menv(1, 250, 0, 200)
-     .fx(0, DLY(0.75, 45, -0.2, 7, 20, 100), 0.4).fx(1, REV(2.5, 110, 7000, 30, 15, 70)).fxg(0.35).tone().morph().space().r(M4, FL_DST_FX1_P2, 0.3)),
+// ============================================================== STRINGS
+P("STRINGS", "Nylon Ghost", "A soft nylon-like pluck in a little room",
+  "TONE", "DECAY", "SPACE", "BODY", 60,
+  b.ex(PLUCK, 0.85, 0.5, 30).A(STRING, 0.55, 0.5, 0.05).Bb(ROOM, 0.55, 0.5, 0.7, 0.3)
+   .filt(LP12, 8000).amp(1, 800, 1.0, 1200).fx(0, PLATE, 0.6).fxg(0.15).glue(0.35, 0.25)
+   .tone().r(M2, A_DEC, 0.3).space().r(M4, B_LVL, 0.5)),
+P("STRINGS", "Steel Shimmer", "A bright steel string with an octave shimmer above it",
+  "TONE", "DECAY", "SPACE", "SHIMMER", 60,
+  b.ex(PLUCK, 0.85, 0.8, 25).A(STRING, 0.62, 0.8, 0.1).Bb(SHIMMER, 0.6, 0.65, 0.6, 0.3).echo(0.35, D4, UP)
+   .filt(LP12, 12000).amp(1, 900, 1.0, 1800).fx(0, AIRY, 0.7).fxg(0.25).glue(0.3, 0.1, 0.25)
+   .tone().r(M2, A_DEC, 0.25).space().r(M4, B_LVL, 0.5)),
+P("STRINGS", "Bowed Glass", "A bowed string with glass partials singing on top",
+  "TONE", "GLASS", "SPACE", "BOW", 60,
+  b.ex(BOW, 0.8, 0.5, 150, 0.85).A(STRING, 0.65, 0.55, 0.1).Bb(BODY, 0.7, 0.8, 1.0, 0.4)
+   .filt(LP12, 9000).amp(40, 1000, 1.0, 1500).fx(0, HALL).fxg(0.25).glue(0.35)
+   .tone().r(M2, B_LVL, 0.4).space().r(M4, D_SUS, 0.3)),
+P("STRINGS", "Koto Dream", "A stiff, plucked string with a slight bend and a dotted echo",
+  "TONE", "STIFF", "SPACE", "ECHO", 64,
+  b.ex(PLUCK, 0.85, 0.65, 20).A(STRING, 0.55, 0.6, 0.35).echo(0.4, D8T, SAME).menv(1, 120, 0.0, 100).r(MENV, A_PITCH, 0.006)
+   .filt(LP12, 10000).amp(1, 800, 1.0, 1200).fx(0, DLY(0.75, 30, -0.2, 0, 20, 70), 0.35).fx(1, PLATE, 0.5).fxg(0.3).glue(0.3)
+   .tone().r(M2, A_SHAPE, 0.4).space().r(M4, D_FX1MIX, 0.5)),
+P("STRINGS", "Harp Of Air", "A long, airy harp string in a wide room",
+  "TONE", "DECAY", "SPACE", "AIR", 67,
+  b.ex(PLUCK, 0.85, 0.6, 30).A(STRING, 0.7, 0.6, 0.12).Bb(ROOM, 0.72, 0.6, 0.6, 0.4, 1)
+   .filt(LP12, 11000).amp(1, 1000, 1.0, 2500).fx(0, AIRY).fxg(0.25).glue(0.3, 0.1, 0.25, 0.65)
+   .tone().r(M2, A_DEC, 0.2).space().r(M4, B_LVL, 0.4)),
+P("STRINGS", "Bowed Cello", "A dark, bowed string an octave down",
+  "TONE", "BOW", "SPACE", "ROSIN", 48,
+  b.ex(BOW, 0.85, 0.4, 120, 0.9).A(STRING, 0.7, 0.45, 0.08).Bb(BODY, 0.45, 0.4, 0.05, 0.3)
+   .filt(LP12, 5000).amp(40, 1000, 1.0, 1200).lfo(0, SINE, 5.0).r(L1, A_PITCH, 0.0015).fx(0, HALL, 0.7).fxg(0.2).glue(0.35, 0.35)
+   .tone().r(M2, D_SUS, 0.2).space().r(M4, D_COLOR, 0.4)),
+P("STRINGS", "Muted Pluck", "A short, palm-muted pluck",
+  "TONE", "DECAY", "SPACE", "BRIGHT", 55,
+  b.ex(PLUCK, 0.9, 0.45, 20).A(STRING, 0.32, 0.35, 0.05).filt(LP12, 6000).amp(1, 600, 1.0, 600)
+   .fx(0, PLATE, 0.5).fxg(0.15).glue(0.35, 0.25)
+   .tone().r(M2, A_DEC, 0.4).space().r(M4, D_COLOR, 0.4)),
+P("STRINGS", "Dulcimer", "Two hammered strings a few cents apart",
+  "TONE", "DECAY", "SPACE", "HAMMER", 64,
+  b.ex(MALLET, 0.85, 0.75, 10).A(STRING, 0.6, 0.65, 0.18).Bb(STRING, 0.6, 0.65, 0.18, 0.7, 0, 0, 0.5, 7)
+   .filt(LP12, 11000).amp(1, 900, 1.0, 1800).fx(0, PLATE, 0.6).fxg(0.2).glue(0.3)
+   .tone().r(M2, A_DEC, 0.2).r(M2, B_DEC, 0.2).space().r(M4, D_COLOR, 0.3)),
+P("STRINGS", "Sitar Comb", "A buzzing comb-string with a drone of hollow overtones",
+  "TONE", "BUZZ", "SPACE", "HOLLOW", 57,
+  b.ex(PLUCK, 0.85, 0.7, 20).A(COMB, 0.6, 0.7, 0.25).Bb(STRING, 0.6, 0.6, 0.15, 0.5)
+   .filt(LP12, 9000).drive(0.25).amp(1, 900, 1.0, 1800).fx(0, HALL, 0.6).fxg(0.2).glue(0.3)
+   .tone().r(M2, D_DRIVE, 0.5).space().r(M4, A_SHAPE, 0.5)),
+P("STRINGS", "Spider Silk", "A high, thin string unravelling into a grain cloud",
+  "TONE", "DECAY", "SPACE", "CLOUD", 72,
+  b.ex(PLUCK, 0.8, 0.7, 25).A(STRING, 0.6, 0.7, 0.1, 0.7, 0, 0, 0.9).Bb(CLOUD, 0.75, 0.65, 0.5, 0.45)
+   .filt(LP12, 13000).amp(1, 1000, 1.0, 2500).fx(0, AIRY).fxg(0.25).glue(0.3, 0.0, 0.3, 0.7)
+   .tone().r(M2, A_DEC, 0.25).space().r(M4, B_LVL, 0.4)),
+P("STRINGS", "Tremolo Strings", "Bowed strings with a fast, tempo-locked tremolo",
+  "TONE", "SPEED", "SPACE", "ROOM", 60,
+  b.ex(BOW, 0.8, 0.5, 100, 0.85).A(STRING, 0.65, 0.5, 0.1).Bb(ROOM, 0.7, 0.5, 0.5, 0.4)
+   .lfoS(0, TRI, D16).r(L1, D_AMP, -0.45).filt(LP12, 7000).amp(20, 1000, 1.0, 1500).fx(0, HALL).fxg(0.25).glue(0.35)
+   .tone().r(M2, FL_DST_LFO1_RATE, 0.25).space().r(M4, B_LVL, 0.4)),
+P("STRINGS", "Piano Ghost", "A struck string with a soundboard body and a little room",
+  "TONE", "HAMMER", "SPACE", "BODY", 60,
+  b.ex(MALLET, 0.85, 0.55, 12).A(STRING, 0.62, 0.55, 0.14).Bb(BODY, 0.55, 0.5, 0.0, 0.4)
+   .filt(LP12, 9000).amp(1, 900, 1.0, 1500).fx(0, PLATE, 0.6).fxg(0.2).glue(0.35, 0.25)
+   .tone().r(M2, D_COLOR, 0.4).space().r(M4, B_LVL, 0.4)),
 
-  // ---------------------------------------------------------------- BASS
-  P("BASS", "Deep Sub", "Clean sub bass with a touch of harmonics",
-    "TONE", "GROWL", "SPACE", "PUNCH", 36,
-    b.o1(W_BASIC, 0.0, 0.8).o2(W_BASIC, 0.4, 0.2).mono(0, true).filt(LP24, 400, 0.0, 0.2).amp(2, 400, 0.9, 120).menv(1, 150, 0, 100)
-     .fxg(0.0).tone().r(M2, FL_DST_O2_LEVEL, 0.5).space().r(M4, FL_DST_DRIVE, 0.4); b.p.fx_on = 0),
-  P("BASS", "Analog Mono", "Fat saw bass with glide, the classic",
-    "TONE", "RESO", "SPACE", "DRIVE", 36,
-    b.o1(W_BASIC, 0.66, 0.8).o2(W_BASIC, 1.0, 0.6, 1, 0, -1, 0, 6).sub(0.3).mono(60, true).filt(LP24, 500, 0.35, 0.45, 0.2).amp(1, 600, 0.8, 120).menv(1, 300, 0.1, 150)
-     .fxg(0.0).tone().r(M2, FL_DST_RESO, 0.5).space().r(M4, FL_DST_DRIVE, 0.6); b.p.fx_on = 0),
-  P("BASS", "Reese", "Wide, detuned drum-and-bass reese",
-    "TONE", "DETUNE", "SPACE", "MOVE", 36,
-    b.o1(W_SUPER, 0.0, 0.8, 5, 0.5, 0, 0, 0, 0.3).sub(0.4).mono(0, true).filt(LP24, 900, 0.2, 0.1, 0.25).amp(2, 500, 0.9, 150)
-     .lfo(1, SINE, 0.4).r(L2, FL_DST_CUTOFF, 0.12).fx(0, CHO(0.3, 20, 2, 10, 0, 50), 0.3).fxg(0.25).tone().r(M2, FL_DST_DETUNE, 0.5).space().r(M4, FL_DST_LFO2_RATE, 1.0)),
-  P("BASS", "Wobble", "Tempo-synced wobble bass (LFO 1 on the filter)",
-    "TONE", "SPEED", "SPACE", "DEPTH", 36,
-    b.o1(W_SUPER, 0.3, 0.8, 3, 0.25).o2(W_FM, 0.4, 0.4, 1, 0, -1).sub(0.3).mono(0, true).filt(LP24, 300, 0.4, 0.0, 0.3).amp(2, 300, 1.0, 100)
-     .lfoS(0, SINE, D8, true).r(L1, FL_DST_CUTOFF, 0.4).fxg(0.15).tone().r(M2, FL_DST_LFO1_RATE, 0.25).space().r(M4, FL_DST_CUTOFF, 0.0)
-     .r(L1, FL_DST_O2_POS, 0.3).fx(0, TAP(6, 0, 0, 0, 12000, -120), 1.0)),
-  P("BASS", "FM Growl", "Aggressive FM bass that growls with MORPH",
-    "TONE", "GROWL", "SPACE", "DRIVE", 36,
-    b.o1(W_FM, 0.5, 0.8).sub(0.4).mono(0, true).filt(LP24, 1500, 0.2, 0.3, 0.4).amp(1, 400, 0.9, 120).menv(1, 400, 0.2, 150)
-     .r(MENV, FL_DST_O1_POS, 0.3).fx(0, TAP(10, 0, 0, 10, 9000, -120), 1.0).fxg(0.0).tone().r(M2, FL_DST_O1_POS, 0.5).space().r(M4, FL_DST_DRIVE, 0.6); b.p.fx_mix = 0.0),
-  P("BASS", "Pluck Bass", "Short, round bass for house and pop",
-    "TONE", "MORPH", "SPACE", "DECAY", 36,
-    b.o1(W_BASIC, 0.5, 0.8).o2(W_PULSE, 0.3, 0.3).sub(0.4).filt(LP24, 600, 0.25, 0.5).amp(1, 350, 0.2, 100).menv(1, 180, 0.0, 100)
-     .voices(4).fxg(0.0).tone().morph().space().r(M4, FL_DST_CUTOFF, 0.2); b.p.fx_on = 0),
-  P("BASS", "Vocal Bass", "Bass that says 'ooh': the vowel moves with the filter",
-    "TONE", "VOWEL", "SPACE", "DRIVE", 36,
-    b.o1(W_VOCAL, 0.8, 0.8, 3, 0.15).sub(0.5).mono(40, true).filt(LP24, 1200, 0.2, 0.3, 0.2).amp(2, 500, 0.85, 150)
-     .menv(1, 500, 0.0, 200).r(MENV, FL_DST_O1_POS, -0.5).fxg(0.1).tone().r(M2, FL_DST_O1_POS, -0.4).space().r(M4, FL_DST_DRIVE, 0.5)),
-  P("BASS", "Digital Bass", "Gritty, stepped bass",
-    "TONE", "BITS", "SPACE", "DRIVE", 36,
-    b.o1(W_DIGI, 0.4, 0.8).sub(0.4).mono(0, true).filt(LP12, 2500, 0.1, 0.2, 0.3).amp(1, 400, 0.85, 100)
-     .fxg(0.0).tone().r(M2, FL_DST_O1_POS, 0.5).space().r(M4, FL_DST_DRIVE, 0.6); b.p.fx_on = 0),
-  P("BASS", "Acid Line", "Resonant squelchy bass: turn RESO and play legato",
-    "TONE", "RESO", "SPACE", "ACCENT", 36,
-    b.o1(W_BASIC, 0.95, 0.8).mono(70, true).filt(LP24, 350, 0.7, 0.55, 0.3).amp(1, 300, 0.8, 80).menv(1, 250, 0.0, 120)
-     .r(VEL, FL_DST_CUTOFF, 0.2).fx(0, DLY(0.75, 30, -0.3, 0, 0, 60), 0.2).fxg(0.25).tone().r(M2, FL_DST_RESO, 0.3).space().r(M4, FL_DST_DRIVE, 0.5)),
-  P("BASS", "Sidechain Pump", "A bass/pad that pumps on the beat (the sequencer ducks the level)",
-    "TONE", "MORPH", "SPACE", "PUMP", 41,
-    b.o1(W_SUPER, 0.2, 0.8, 5, 0.3).sub(0.3).filt(LP24, 1500, 0.1, 0.1).amp(10, 500, 0.9, 200)
-     .seq({ -1, -0.6, -0.2, 0.0 }, D16, 0.6).r(SEQ, FL_DST_AMP, 0.6).fx(0, REV(1.5, 90, 6000, 20, 10, 60), 0.3).fxg(0.2).tone().morph().space().r(M4, FL_DST_AMP, 0.0)),
+// ============================================================== BELLS & BODIES
+P("BELLS", "Temple Bell", "A large bronze bell with a long hum",
+  "TONE", "MATERIAL", "SPACE", "DECAY", 60,
+  b.ex(MALLET, 0.85, 0.55, 15).A(BODY, 0.85, 0.55, 0.66).filt(LP12, 9000).amp(1, 1000, 1.0, 4000)
+   .fx(0, HALL, 0.7).fxg(0.2).glue(0.3)
+   .tone().r(M2, A_SHAPE, 0.2).space().r(M4, A_DEC, 0.15)),
+P("BELLS", "Glass Marimba", "Wooden-bar partials made of glass",
+  "TONE", "MATERIAL", "SPACE", "DECAY", 67,
+  b.ex(MALLET, 0.85, 0.6, 10).A(BODY, 0.52, 0.6, 0.33).Bb(BODY, 0.6, 0.8, 1.0, 0.25).echo(0.4, D8, SAME)
+   .filt(LP12, 11000).amp(1, 900, 1.0, 1500).fx(0, PLATE, 0.6).fxg(0.2).glue(0.3)
+   .tone().r(M2, B_LVL, 0.5).space().r(M4, A_DEC, 0.3)),
+P("BELLS", "Kalimba Box", "A soft thumb-piano tine in a small wooden box",
+  "TONE", "MATERIAL", "SPACE", "BOX", 67,
+  b.ex(MALLET, 0.85, 0.4, 15).A(BODY, 0.5, 0.5, 0.4).Bb(COMB, 0.4, 0.4, 0.0, 0.25)
+   .filt(LP12, 8000).amp(1, 800, 1.0, 1200).fx(0, PLATE, 0.5).fxg(0.15).glue(0.35, 0.3)
+   .tone().r(M2, A_SHAPE, 0.2).space().r(M4, B_LVL, 0.5)),
+P("BELLS", "Gamelan", "Two bronze bodies tuned a little apart, shimmering",
+  "TONE", "MATERIAL", "SPACE", "BEAT", 64,
+  b.ex(MALLET, 0.85, 0.6, 10).A(BODY, 0.65, 0.6, 0.55).Bb(BODY, 0.65, 0.6, 0.55, 0.7, 0, 0, 0.6, 12)
+   .filt(LP12, 10000).amp(1, 1000, 1.0, 2500).fx(0, HALL, 0.6).fxg(0.2).glue(0.3)
+   .tone().r(M2, A_SHAPE, 0.2).r(M2, B_SHAPE, 0.2).space().r(M4, B_PITCH, 0.01)),
+P("BELLS", "Crystal Bowls", "Bowed crystal bowls that ring and ring",
+  "TONE", "MATERIAL", "SPACE", "BOW", 67,
+  b.ex(BOW, 0.75, 0.5, 300, 0.7).A(BODY, 0.9, 0.7, 0.95).Bb(ROOM, 0.8, 0.6, 0.7, 0.35)
+   .filt(LP12, 12000).amp(80, 1000, 1.0, 5000).fx(0, BIGHALL).fxg(0.25).glue(0.3, 0.0, 0.2)
+   .tone().r(M2, A_SHAPE, -0.3).space().r(M4, D_SUS, 0.3)),
+P("BELLS", "Wind Chimes", "Random little strikes on high metal tubes",
+  "TONE", "MATERIAL", "SPACE", "WIND", 79,
+  b.ex(DUST, 0.8, 0.8, 100, 0.8).dens(0.25).A(BODY, 0.75, 0.8, 0.7).echo(0.4, D4, UP).filt(LP12, 14000).amp(1, 1000, 1.0, 4000)
+   .fx(0, AIRY).fxg(0.25).glue(0.3, 0.0, 0.3, 0.7)
+   .tone().r(M2, A_SHAPE, 0.2).space().r(M4, FL_DST_EX_SUSTAIN, 0.3)),
+P("BELLS", "Celesta Air", "A bright celesta bar with air around it",
+  "TONE", "MATERIAL", "SPACE", "AIR", 72,
+  b.ex(MALLET, 0.85, 0.75, 8).A(BODY, 0.6, 0.8, 0.33).Bb(ROOM, 0.65, 0.7, 0.7, 0.35)
+   .filt(LP12, 13000).amp(1, 900, 1.0, 2000).fx(0, AIRY, 0.7).fxg(0.2).glue(0.3, 0.0, 0.25)
+   .tone().r(M2, A_SHAPE, 0.25).space().r(M4, B_LVL, 0.5)),
+P("BELLS", "Steel Drum", "A struck steel pan with a hollow comb behind it",
+  "TONE", "MATERIAL", "SPACE", "HOLLOW", 64,
+  b.ex(MALLET, 0.85, 0.55, 12).A(BODY, 0.5, 0.6, 0.2).Bb(COMB, 0.45, 0.6, 0.6, 0.35)
+   .filt(LP12, 9000).amp(1, 800, 1.0, 1200).fx(0, PLATE, 0.5).fxg(0.15).glue(0.35)
+   .tone().r(M2, A_SHAPE, 0.3).space().r(M4, B_LVL, 0.4)),
+P("BELLS", "Metal Plate", "A hit metal sheet: dense, clangy partials",
+  "TONE", "MATERIAL", "SPACE", "DECAY", 48,
+  b.ex(BURST, 0.85, 0.6, 30).A(BODY, 0.75, 0.55, 0.95).filt(LP12, 10000).amp(1, 1000, 1.0, 3000)
+   .fx(0, HALL, 0.6).fxg(0.2).glue(0.3)
+   .tone().r(M2, A_SHAPE, -0.3).space().r(M4, A_DEC, 0.2)),
+P("BELLS", "Tubular", "Long orchestral tubes, an octave down",
+  "TONE", "MATERIAL", "SPACE", "DECAY", 60,
+  b.ex(MALLET, 0.85, 0.65, 12).A(BODY, 0.78, 0.6, 0.6, 0.8, -1).filt(LP12, 10000).amp(1, 1000, 1.0, 3500)
+   .fx(0, HALL, 0.7).fxg(0.2).glue(0.3)
+   .tone().r(M2, A_SHAPE, 0.2).space().r(M4, A_DEC, 0.15)),
+P("BELLS", "Music Box Echo", "A tiny music-box tine with a reversed echo",
+  "TONE", "BACKWARDS", "SPACE", "MATERIAL", 79,
+  b.ex(MALLET, 0.85, 0.8, 6).A(BODY, 0.55, 0.8, 0.33, 0.8).echo(0.5, D4, SAME)
+   .filt(LP12, 14000).amp(1, 900, 1.0, 1500).fx(0, PLATE, 0.6).fxg(0.2).glue(0.3, 0.0, 0.25)
+   .tone().r(M2, D_ECHO, 0.4).space().r(M4, A_SHAPE, 0.3)),
+P("BELLS", "Bell Choir", "A bell whose ring opens into a sung vowel",
+  "TONE", "VOWEL", "SPACE", "MATERIAL", 64,
+  b.ex(MALLET, 0.85, 0.6, 12).A(BODY, 0.7, 0.6, 0.6).Bb(VOWEL, 0.6, 0.5, 0.0, 0.5).serial(0.3).echo(0.4, D2, DOWN)
+   .filt(LP12, 10000).amp(1, 1000, 1.0, 2500).fx(0, HALL).fxg(0.25).glue(0.3)
+   .tone().r(M2, B_SHAPE, 0.8).space().r(M4, A_SHAPE, 0.3)),
 
-  // ---------------------------------------------------------------- LEADS
-  P("LEADS", "Saw Lead", "Classic mono saw lead with vibrato on the mod wheel",
-    "TONE", "DETUNE", "SPACE", "VIBRATO", 64,
-    b.o1(W_BASIC, 0.66, 0.8, 3, 0.15).o2(W_PULSE, 0.2, 0.4, 1, 0, 1).mono(60, true).filt(LP24, 3000, 0.2, 0.3).amp(5, 400, 0.85, 250)
-     .lfo(0, SINE, 5.5).r(WHEEL, FL_DST_PITCH, 0.012).fx(0, DLY(0.75, 35, -0.2, 0, 15, 70), 0.3).fx(1, REV(2.2, 100, 7000, 25, 15, 70)).fxg(0.3)
-     .tone().r(M2, FL_DST_DETUNE, 0.5).space().r(M4, FL_DST_PITCH, 0.0)),
-  P("LEADS", "Vocal Lead", "Your melody sung by the built-in voice (formants kept). Load your own vowel for your voice",
-    "TONE", "VOWEL", "SPACE", "BREATH", 64,
-    b.noO1().voice(AAH, VOICE, 0.9, 0.3, 0.0, 1.0, 0, 90, 0.05).mono(80, true).filt(LP12, 9000).amp(30, 400, 0.9, 300)
-     .lfo(0, SINE, 5.2).r(WHEEL, FL_DST_PITCH, 0.012).fx(0, DLY(0.75, 30, -0.1, 0, 15, 70), 0.25).fx(1, REV(2.5, 110, 7000, 30, 20, 75)).fxg(0.3)
-     .tone().r(M2, FL_DST_G_POS, 0.4).space().r(M4, FL_DST_NOISE, 0.1)),
-  P("LEADS", "Sync Scream", "Screaming hard-sync lead; MORPH sweeps the sync",
-    "TONE", "SWEEP", "SPACE", "DRIVE", 64,
-    b.o1(W_SYNC, 0.4, 0.8).o2(W_BASIC, 0.66, 0.4, 1, 0, -1).mono(30, true).filt(LP24, 5000, 0.2, 0.2, 0.3).amp(3, 300, 0.9, 200)
-     .lfo(1, TRI, 0.3).r(L2, FL_DST_O1_POS, 0.2).fx(0, DLY(0.5, 30, 0, 0, 10, 60), 0.25).fx(1, REV(1.8, 100, 8000, 20, 10, 60)).fxg(0.25)
-     .tone().r(M2, FL_DST_O1_POS, 0.5).space().r(M4, FL_DST_DRIVE, 0.6)),
-  P("LEADS", "Soft Flute", "Breathy, hollow lead",
-    "TONE", "BREATH", "SPACE", "VIBRATO", 67,
-    b.o1(W_HOLLOW, 0.1, 0.8).noise(0.06).mono(40, true).filt(LP12, 3000, 0.1, 0.2).amp(60, 300, 0.85, 250).lfo(0, SINE, 5.0, true)
-     .r(L1, FL_DST_PITCH, 0.004).fx(0, REV(2.5, 110, 6000, 30, 20, 75), 0.6).fxg(0.3).tone().r(M2, FL_DST_NOISE, 0.15).space().r(M4, FL_DST_PITCH, 0.0)),
-  P("LEADS", "Chiptune", "Square lead straight from an old console",
-    "TONE", "WIDTH", "SPACE", "ARP", 72,
-    b.o1(W_PULSE, 0.0, 0.8).mono(0, false).filt(LP12, 12000).amp(1, 200, 0.8, 80).fx(0, DLY(0.5, 20, 0.3, 0, 0, 50), 0.25).fxg(0.25)
-     .tone().r(M2, FL_DST_O1_POS, 0.6).space().seq({ 0, 0.5, 0.29, 1.0 }, D32).r(M4, FL_DST_PITCH, 0.0)),
-  P("LEADS", "Glide Bell Lead", "Bell lead with long glide, great for slow melodies",
-    "TONE", "MORPH", "SPACE", "ECHO", 72,
-    b.o1(W_BELL, 0.3, 0.7).o2(W_GLASS, 0.2, 0.3).mono(180, true).filt(LP12, 8000).amp(5, 1200, 0.5, 600)
-     .fx(0, DLY(0.75, 45, -0.2, 0, 30, 80), 0.35).fx(1, REV(3, 120, 7000, 35, 20, 80)).fxg(0.35).tone().morph().space().r(M4, FL_DST_FX1_MIX, 0.5)),
-  P("LEADS", "Talkbox", "Synth that talks: vowels move with the mod wheel and LFO",
-    "TONE", "VOWEL", "SPACE", "TALK", 64,
-    b.o1(W_VOCAL, 0.0, 0.8, 1).o2(W_BASIC, 0.66, 0.3).mono(40, true).filt(LP12, 6000, 0.0).amp(5, 300, 0.9, 200)
-     .r(WHEEL, FL_DST_O1_POS, 1.0).lfo(0, SMOOTH, 3.0).fx(0, REV(1.5, 90, 6000, 20, 10, 60), 0.3).fxg(0.25).tone().r(M2, FL_DST_O1_POS, 0.8).space().r(M4, FL_DST_O1_POS, 0.0)
-     .r(M4, FL_DST_O1_POS, 0.0)),
-  P("LEADS", "Supersaw Anthem", "Huge, wide supersaw lead for drops",
-    "TONE", "DETUNE", "SPACE", "WIDTH", 64,
-    b.o1(W_SUPER, 0.2, 0.8, 7, 0.45, 0, 0, 0, 1.0).o2(W_SUPER, 0.2, 0.4, 5, 0.4, 1).filt(LP24, 6000, 0.1, 0.1).amp(3, 500, 0.9, 400)
-     .fx(0, DLY(0.75, 35, -0.1, 0, 20, 90), 0.3).fx(1, REV(2.8, 120, 8000, 30, 20, 80)).fxg(0.33).tone().r(M2, FL_DST_DETUNE, 0.4).space().r(M4, FL_DST_FX_WIDTH, 0.5)),
-  P("LEADS", "Formant Whistle", "Thin whistling voice, high and airy",
-    "TONE", "FORMANT", "SPACE", "AIR", 76,
-    b.noO1().voice(EEH, VOICE, 0.9, 0.3, 0.0, 0.6, 7, 90, 0.05).noise(0.03).mono(60, true).filt(LP12, 10000).amp(40, 300, 0.9, 300)
-     .lfo(0, SINE, 5.5, true).r(L1, FL_DST_PITCH, 0.005).fx(0, REV(3, 110, 8000, 35, 25, 80), 0.6).fxg(0.35)
-     .tone().r(M2, FL_DST_G_FORMANT, 0.4).space().r(M4, FL_DST_NOISE, 0.2)),
-  P("LEADS", "Pitch Ramp Lead", "Lead where STUTTER rolls up an octave while you hold HOLD",
-    "TONE", "MORPH", "SPACE", "ROLL", 64,
-    b.o1(W_BASIC, 0.66, 0.8, 3, 0.2).mono(30, true).filt(LP24, 3500, 0.2, 0.2).amp(3, 300, 0.9, 250).hold(ST_RATE_16)
-     .gesture(ST_RATE_8, ST_RATE_64, ST_RAMP_BAR, 12, 0.9).fx(0, REV(2.2, 100, 7000, 25, 15, 70), 0.6).fxg(0.25).tone().morph().space()
-     .r(M4, FL_DST_STUTTER_MIX, 0.0)),
+// ============================================================== SHIMMER & CLOUDS
+P("SHIMMER", "Shimmer Strings", "Bowed strings feeding an octave-up spiral",
+  "TONE", "INTERVAL", "SPACE", "SPIRAL", 60,
+  b.ex(BOW, 0.8, 0.5, 150, 0.85).A(SHIMMER, 0.7, 0.6, 0.6).Bb(STRING, 0.6, 0.5, 0.1, 0.4)
+   .filt(LP12, 10000).amp(40, 1000, 1.0, 3000).fx(0, AIRY).fxg(0.3).glue(0.3, 0.1, 0.2, 0.65)
+   .tone().r(M2, A_SHAPE, -0.2).space().r(M4, A_DEC, 0.25)),
+P("SHIMMER", "Fifth Spiral", "Plucks that climb in fifths",
+  "TONE", "INTERVAL", "SPACE", "SPIRAL", 60,
+  b.ex(PLUCK, 0.85, 0.6, 30).A(SHIMMER, 0.68, 0.6, 0.4).filt(LP12, 11000).amp(1, 1000, 1.0, 3000)
+   .fx(0, AIRY).fxg(0.3).glue(0.3)
+   .tone().r(M2, A_SHAPE, 0.2).space().r(M4, A_DEC, 0.25)),
+P("SHIMMER", "Octave Abyss", "A breath falling in octaves into the deep",
+  "TONE", "INTERVAL", "SPACE", "DEPTH", 60,
+  b.ex(BREATH, 0.8, 0.45, 250, 0.85).A(SHIMMER, 0.75, 0.45, 0.0).filt(LP24, 5000, 0.15).amp(40, 1000, 1.0, 3500)
+   .fx(0, BIGHALL).fxg(0.3).glue(0.3, 0.35, 0.0, 0.65)
+   .tone(0.5).r(M2, A_SHAPE, 0.6).space().r(M4, A_DEC, 0.2)),
+P("SHIMMER", "Angel Steps", "Mallets that shimmer up an octave and a fifth",
+  "TONE", "INTERVAL", "SPACE", "SPIRAL", 64,
+  b.ex(MALLET, 0.85, 0.65, 12).A(SHIMMER, 0.66, 0.65, 0.8).Bb(BODY, 0.55, 0.6, 0.33, 0.4)
+   .filt(LP12, 12000).amp(1, 1000, 1.0, 3000).fx(0, AIRY).fxg(0.3).glue(0.3, 0.0, 0.25)
+   .tone().r(M2, A_SHAPE, -0.3).space().r(M4, A_DEC, 0.25)),
+P("SHIMMER", "Frozen Cloud", "A noise hit frozen into a cloud that hangs in the air",
+  "TONE", "SIZE", "SPACE", "FREEZE", 60,
+  b.ex(BURST, 0.85, 0.55, 40).A(CLOUD, 0.95, 0.6, 0.6).filt(LP12, 10000).amp(1, 1000, 1.0, 4000)
+   .fx(0, HALL).fxg(0.25).glue(0.3)
+   .tone().r(M2, A_SHAPE, 0.35).space().r(M4, A_DEC, 0.05)),
+P("SHIMMER", "Cloud Choir", "The sung 'ooh' scattered into a grain cloud",
+  "TONE", "SIZE", "SPACE", "VOICE", 60,
+  b.ex(VOICE, 0.8, 0.5, 100, 0.9).voice(OOH, 0.3, 0.0, 1.0).dry(0.4).A(CLOUD, 0.8, 0.55, 0.5, 0.7)
+   .filt(LP12, 9000).amp(30, 1000, 1.0, 3000).fx(0, HALL).fxg(0.25).glue(0.3)
+   .tone().r(M2, A_SHAPE, 0.4).space().r(M4, D_DRY, 0.4)),
+P("SHIMMER", "Glitter Cloud", "Crackles scattered high into a sparkling cloud",
+  "TONE", "SIZE", "SPACE", "DENSITY", 72,
+  b.ex(DUST, 0.8, 0.8, 100, 0.8).dens(0.45).A(CLOUD, 0.85, 0.8, 0.9).filt(LP12, 14000).amp(5, 1000, 1.0, 3500)
+   .fx(0, AIRY).fxg(0.3).glue(0.3, 0.0, 0.3, 0.7)
+   .tone().r(M2, A_SHAPE, -0.4).space().r(M4, FL_DST_EX_SUSTAIN, 0.3)),
+P("SHIMMER", "Shimmer Rain", "Plucks raining two octaves up into a room",
+  "TONE", "INTERVAL", "SPACE", "ROOM", 64,
+  b.ex(PLUCK, 0.85, 0.65, 25).A(SHIMMER, 0.62, 0.7, 1.0).Bb(ROOM, 0.65, 0.65, 0.6, 0.4).echo(0.4, D4, SAME)
+   .filt(LP12, 12000).amp(1, 1000, 1.0, 2500).fx(0, AIRY, 0.7).fxg(0.25).glue(0.3, 0.0, 0.25)
+   .tone().r(M2, A_SHAPE, -0.4).space().r(M4, B_LVL, 0.4)),
+P("SHIMMER", "Cloud Strings", "A bowed string and its grain-cloud double",
+  "TONE", "SIZE", "SPACE", "CLOUD", 57,
+  b.ex(BOW, 0.8, 0.5, 150, 0.85).A(STRING, 0.65, 0.5, 0.1).Bb(CLOUD, 0.8, 0.55, 0.5, 0.6).swell(0.9, D2, false)
+   .filt(LP12, 9000).amp(40, 1000, 1.0, 2500).fx(0, HALL).fxg(0.25).glue(0.35)
+   .tone().r(M2, B_SHAPE, 0.4).space().r(M4, B_LVL, 0.4)),
+P("SHIMMER", "Galaxy", "A breath into a vast cloud with a falling octave shimmer",
+  "TONE", "SIZE", "SPACE", "SPIRAL", 60,
+  b.ex(BREATH, 0.8, 0.5, 300, 0.85).A(CLOUD, 0.9, 0.55, 0.7).Bb(SHIMMER, 0.75, 0.5, 0.0, 0.4)
+   .filt(LP12, 9000).amp(60, 1000, 1.0, 4000).fx(0, BIGHALL).fxg(0.3).glue(0.3, 0.2, 0.15, 0.7)
+   .tone().r(M2, A_SHAPE, 0.3).space().r(M4, B_LVL, 0.4)),
+P("SHIMMER", "Halo Keys", "Keys with a halo an octave above",
+  "TONE", "INTERVAL", "SPACE", "HALO", 60,
+  b.ex(MALLET, 0.85, 0.55, 12).A(BODY, 0.55, 0.55, 0.05).Bb(SHIMMER, 0.65, 0.6, 0.6, 0.5).echo(0.3, D2, UP)
+   .filt(LP12, 10000).amp(1, 900, 1.0, 2000).fx(0, AIRY, 0.7).fxg(0.25).glue(0.3)
+   .tone().r(M2, B_SHAPE, 0.2).space().r(M4, B_LVL, 0.5)),
+P("SHIMMER", "Snow Cloud", "A whisper scattered into soft, cold grains",
+  "TONE", "SIZE", "SPACE", "DENSITY", 64,
+  b.ex(GRAINS, 0.8, 0.5, 200, 0.85).voice(WHISPER, 0.3, 0.3, 1.0).dens(0.5).dry(0.4).A(CLOUD, 0.85, 0.6, 0.6, 0.7)
+   .filt(LP12, 10000).amp(40, 1000, 1.0, 3000).fx(0, AIRY).fxg(0.3).glue(0.3, 0.0, 0.2, 0.7)
+   .tone().r(M2, A_SHAPE, 0.3).space().r(M4, FL_DST_EX_SUSTAIN, 0.2)),
 
-  // ---------------------------------------------------------------- VOCAL (the VOICE sampler)
-  P("VOCAL", "Aah Choir", "The built-in 'aah' played as a choir: chords keep the vowel",
-    "TONE", "VOWEL", "SPACE", "ENSEMBLE", 60,
-    b.noO1().voice(AAH, VOICE, 0.9, 0.35, 0.0, 1.0, 0, 90, 0.15).filt(LP12, 8000).amp(150, 500, 0.9, 900).spread(0.6)
-     .fx(0, CHO(0.3, 40, 4, 16, 0, 100), 0.6).fx(1, REV(4, 140, 6500, 40, 30, 85)).fxg(0.38).tone().r(M2, FL_DST_G_POS, 0.4).space().r(M4, FL_DST_FX1_MIX, 0.4)),
-  P("VOCAL", "Ooh Pad", "Soft 'ooh' choir pad with a slow vowel drift",
-    "TONE", "VOWEL", "SPACE", "DRIFT", 60,
-    b.noO1().voice(OOH, VOICE, 0.9, 0.3, 0.0, 1.0, 0, 90, 0.2).o2(W_CHOIR, 0.1, 0.25, 3, 0.2).filt(LP12, 6000).amp(400, 1000, 0.9, 1800)
-     .lfo(1, SMOOTH, 0.1).r(L2, FL_DST_G_POS, 0.08).fx(0, CHO(0.25, 40, 4, 18, 0, 100), 0.5).fx(1, REV(5, 140, 6000, 45, 30, 85)).fxg(0.4)
-     .tone().r(M2, FL_DST_G_POS, 0.4).space().r(M4, FL_DST_LFO2_RATE, 1.0)),
-  P("VOCAL", "Chipmunk Choir", "Formant off: the voice gets tiny and bright as you play higher",
-    "TONE", "FORMANT", "SPACE", "SPEED", 67,
-    b.noO1().voice(CHOIR, VOICE, 0.9, 0.3, 0.0, 0.0).filt(LP12, 10000).amp(20, 400, 0.9, 400)
-     .fx(0, REV(2, 100, 8000, 25, 15, 70), 0.5).fxg(0.3).tone().r(M2, FL_DST_G_FORMANT, 1.0).space().r(M4, FL_DST_G_POS, 0.3)),
-  P("VOCAL", "Monster Voice", "Formants pulled down: a huge, dark voice",
-    "TONE", "FORMANT", "SPACE", "DRIVE", 48,
-    b.noO1().voice(AAH, VOICE, 0.9, 0.3, 0.0, 1.0, -7).sub(0.2).filt(LP24, 3000, 0.1).amp(20, 400, 0.9, 500).mono(50, true)
-     .fx(0, TAP(6, 5, 5, 0, 7000, -120), 1.0).fx(1, REV(2.5, 130, 4000, 25, 20, 80), 0.4).fxg(0.4).tone().r(M2, FL_DST_G_FORMANT, -0.6).space().r(M4, FL_DST_DRIVE, 0.5)),
-  P("VOCAL", "Grain Cloud Voice", "The voice scattered into a grain cloud: textures from one word",
-    "TONE", "POSITION", "SPACE", "SPRAY", 60,
-    b.noO1().voice(AAH, CLOUD, 0.9, 0.2, 0.3, 1.0, 0, 140, 0.4).filt(LP12, 9000).amp(300, 800, 0.9, 1500)
-     .fx(0, REV(5, 140, 7000, 45, 30, 85), 0.5).fxg(0.4).tone().r(M2, FL_DST_G_POS, 0.6).space().r(M4, FL_DST_G_SPRAY, 0.6)),
-  P("VOCAL", "Whisper Pad", "A pitched whisper: breath played as chords",
-    "TONE", "POSITION", "SPACE", "BREATH", 60,
-    b.noO1().voice(WHISPER, VOICE, 0.9, 0.2, 0.2, 1.0, 0, 90, 0.3).o2(W_CHOIR, 0.2, 0.15, 3, 0.2).filt(BP, 2500, 0.15).amp(300, 800, 0.9, 1500)
-     .fx(0, REV(6, 150, 8000, 50, 40, 90), 0.6).fxg(0.45).tone().r(M2, FL_DST_G_POS, 0.5).space().r(M4, FL_DST_NOISE, 0.15)),
-  P("VOCAL", "Vocal Stab", "Short sung stab for house and pop chords",
-    "TONE", "VOWEL", "SPACE", "LENGTH", 60,
-    b.noO1().voice(EEH, VOICE, 0.95, 0.25, 1.0, 1.0, 0, 90, 0.05, 0).o2(W_SUPER, 0.3, 0.3, 3, 0.2).filt(LP24, 2500, 0.15, 0.4).amp(1, 400, 0.0, 200)
-     .menv(1, 250, 0, 200).fx(0, REV(1.8, 100, 7000, 20, 10, 70), 0.4).fxg(0.3).tone().r(M2, FL_DST_G_POS, 0.4).space().r(M4, FL_DST_CUTOFF, 0.2)),
-  P("VOCAL", "Stutter Voice", "The voice chopped in time by the STUTTER pattern",
-    "TONE", "VOWEL", "SPACE", "CHOP", 60,
-    b.noO1().voice(AAH, VOICE, 0.9, 0.3, 0.0, 1.0).filt(LP12, 9000).amp(10, 400, 0.9, 400)
-     .pattern("6.6.666.6.6.33x.").gesture(ST_RATE_16, ST_RATE_32, ST_RAMP_4, 0, 0.6).fx(0, REV(2, 100, 7000, 25, 15, 70), 0.5).fxg(0.3)
-     .tone().r(M2, FL_DST_G_POS, 0.4).space().r(M4, FL_DST_STUTTER_MIX, -0.8)),
-  P("VOCAL", "Glass Voice", "The built-in glass tone through the formant engine: a sung bell",
-    "TONE", "POSITION", "SPACE", "SHIMMER", 64,
-    b.noO1().voice(GLASSV, VOICE, 0.9, 0.3, 0.0, 0.6).o2(W_GLASS, 0.3, 0.2).filt(LP12, 9000).amp(5, 900, 0.6, 1200)
-     .fx(0, PIT(12, 5, 80, 25, 7000, 0), 0.2).fx(1, REV(4, 130, 7500, 40, 25, 85)).fxg(0.38, 0.15).tone().r(M2, FL_DST_G_POS, 0.5).space().r(M4, FL_DST_FX1_MIX, 0.5)),
-  P("VOCAL", "Choir Swell", "Choir that swells in over a bar, with reverse reverb",
-    "TONE", "VOWEL", "SPACE", "SWELL", 60,
-    b.noO1().voice(CHOIR, VOICE, 0.9, 0.3, 0.0, 1.0, 0, 90, 0.2).filt(LP12, 7000).amp(1500, 1000, 0.9, 2000)
-     .fx(0, RVS(2.0, 25, 0.0, 70, 20, 50), 0.4).fx(1, REV(5, 140, 6500, 45, 30, 85)).fxg(0.4).tone().r(M2, FL_DST_G_POS, 0.4).space().r(M4, FL_DST_FX1_MIX, 0.6)),
-  P("VOCAL", "Vowel Morph", "Hold a chord and turn VOWEL: the voice moves through the sample",
-    "TONE", "VOWEL", "SPACE", "SPEED", 60,
-    b.noO1().voice(AAH, VOICE, 0.9, 0.0, 0.0, 1.0).o2(W_VOCAL, 0.0, 0.3, 3, 0.2).filt(LP12, 8000).amp(100, 500, 0.9, 800)
-     .r(M2, FL_DST_O2_POS, 1.0).fx(0, REV(3, 120, 7000, 35, 20, 80), 0.5).fxg(0.33).tone().r(M2, FL_DST_G_POS, 0.9).space().r(M4, FL_DST_G_SIZE, 0.5)),
-  P("VOCAL", "Robot Choir", "Voice plus digital wavetable: a robotic choir",
-    "TONE", "BITS", "SPACE", "ROBOT", 60,
-    b.voice(AAH, VOICE, 0.7, 0.3, 0.0, 0.8).o1(W_DIGI, 0.5, 0.4).filt(LP12, 6000, 0.1).amp(20, 400, 0.9, 400)
-     .fx(0, TAP(3, 0, 0, 40, 6000, -120), 1.0).fx(1, CHO(1.5, 30, 3, 8, 0, 100), 0.4).fx(2, REV(2, 100, 6000, 20, 15, 70), 0.4).fxg(0.4)
-     .tone().r(M2, FL_DST_O1_POS, 0.5).space().r(M4, FL_DST_FX1_P2, 0.0).r(M4, FL_DST_O1_LEVEL, 0.4)),
-  P("VOCAL", "Angel Shimmer", "Voice with octave shimmer and a huge hall",
-    "TONE", "VOWEL", "SPACE", "SHIMMER", 64,
-    b.noO1().voice(OOH, VOICE, 0.9, 0.3, 0.0, 1.0, 0, 90, 0.15).filt(LP12, 8000).amp(300, 800, 0.9, 2000)
-     .fx(0, PIT(12, 6, 90, 35, 7000, 0), 0.3).fx(1, REV(6, 150, 7000, 50, 40, 90)).fxg(0.45, 0.25).tone().r(M2, FL_DST_G_POS, 0.4).space().r(M4, FL_DST_FX1_MIX, 0.5)),
-  P("VOCAL", "Your Voice", "Load your own sample (LOAD in VOICE, or drag a file onto the waveform) and play it in key",
-    "TONE", "POSITION", "SPACE", "FORMANT", 60,
-    b.noO1().voice(FL_GS_USER, VOICE, 0.9, 0.2, 0.0, 1.0, 0, 90, 0.05).filt(LP12, 12000).amp(20, 500, 0.9, 500)
-     .fx(0, REV(2.5, 110, 7000, 30, 20, 75), 0.5).fxg(0.3).tone().r(M2, FL_DST_G_POS, 0.6).space().r(M4, FL_DST_G_FORMANT, -0.7)),
+// ============================================================== VOICES
+P("VOICES", "Singing Glass", "A glassy voice ringing a glass body",
+  "TONE", "MATERIAL", "SPACE", "VOICE", 67,
+  b.ex(VOICE, 0.8, 0.5, 100, 0.9).voice(GLASSV, 0.3, 0.0, 1.0).dry(0.35).A(BODY, 0.75, 0.75, 1.0, 0.6)
+   .filt(LP12, 12000).amp(20, 1000, 1.0, 2500).fx(0, AIRY).fxg(0.25).glue(0.3, 0.0, 0.25)
+   .tone().r(M2, A_SHAPE, -0.4).space().r(M4, D_DRY, 0.4)),
+P("VOICES", "Choir In The Room", "The choir sung into a singing room, wide and full",
+  "TONE", "SING", "SPACE", "VOICES", 60,
+  b.ex(VOICE, 0.8, 0.5, 100, 0.9).voice(CHOIR, 0.35, 0.0, 1.0).dry(0.55).A(ROOM, 0.82, 0.55, 0.6, 0.6)
+   .filt(LP12, 8000).amp(30, 1000, 1.0, 3000).fx(0, HALL).fxg(0.25).glue(0.3, 0.2, 0.1, 0.65)
+   .tone().r(M2, A_SHAPE, 0.3).space().r(M4, D_DRY, 0.4)),
+P("VOICES", "Vowel Strings", "Bowed strings that sing 'eh'",
+  "TONE", "VOWEL", "SPACE", "BOW", 57,
+  b.ex(BOW, 0.8, 0.5, 120, 0.85).A(VOWEL, 0.65, 0.5, 0.25).Bb(STRING, 0.6, 0.5, 0.1, 0.4)
+   .filt(LP12, 8000).amp(40, 1000, 1.0, 1500).fx(0, HALL).fxg(0.25).glue(0.35)
+   .tone().r(M2, A_SHAPE, 0.7).space().r(M4, D_SUS, 0.3)),
+P("VOICES", "Talking Comb", "A comb that talks through the vowels with LFO 1",
+  "TONE", "TALK", "SPACE", "SPEED", 55,
+  b.ex(BURST, 0.85, 0.6, 40, 0.3).A(VOWEL, 0.6, 0.6, 0.5).lfo(0, TRI, 0.6).r(L1, A_SHAPE, 0.5)
+   .filt(LP12, 9000).amp(1, 1000, 1.0, 1500).fx(0, PLATE, 0.6).fxg(0.2).glue(0.35)
+   .tone().r(M2, A_SHAPE, 0.3).space().r(M4, FL_DST_LFO1_RATE, 0.5)),
+P("VOICES", "Aah Cloud", "A sung 'aah' torn into a warm cloud",
+  "TONE", "SIZE", "SPACE", "VOICE", 60,
+  b.ex(VOICE, 0.8, 0.5, 100, 0.9).voice(AAH, 0.3, 0.0, 1.0).dry(0.35).A(CLOUD, 0.82, 0.55, 0.45, 0.7)
+   .filt(LP12, 8000).amp(30, 1000, 1.0, 3000).fx(0, HALL).fxg(0.25).glue(0.3)
+   .tone().r(M2, A_SHAPE, 0.4).space().r(M4, D_DRY, 0.4)),
+P("VOICES", "Whisper Room", "A whisper that a room turns into a pitched chord",
+  "TONE", "SING", "SPACE", "BREATH", 60,
+  b.ex(VOICE, 0.85, 0.5, 100, 0.9).voice(WHISPER, 0.3, 0.3, 1.0).dry(0.25).A(ROOM, 0.82, 0.55, 0.8, 0.8)
+   .filt(LP12, 9000).amp(20, 1000, 1.0, 3000).fx(0, BIGHALL).fxg(0.25).glue(0.3)
+   .tone().r(M2, A_SHAPE, 0.2).space().r(M4, D_DRY, 0.4)),
+P("VOICES", "Robot Monk", "A saw chanting 'oh' through a vowel and a comb",
+  "TONE", "VOWEL", "SPACE", "METAL", 48,
+  b.ex(WAVE, 0.75, 0.5, 30, 0.8).wave(W_BASIC, 0.66, 1, 0.0).A(VOWEL, 0.55, 0.5, 0.75).Bb(COMB, 0.45, 0.5, 0.0, 0.3)
+   .filt(LP12, 6000).amp(10, 1000, 1.0, 1200).fx(0, HALL, 0.6).fxg(0.2).glue(0.35, 0.3)
+   .tone().r(M2, A_SHAPE, -0.5).space().r(M4, B_LVL, 0.5)),
+P("VOICES", "Ooh Shimmer", "A sung 'ooh' spiralling an octave up",
+  "TONE", "INTERVAL", "SPACE", "VOICE", 60,
+  b.ex(VOICE, 0.8, 0.5, 100, 0.9).voice(OOH, 0.3, 0.0, 1.0).dry(0.45).A(SHIMMER, 0.7, 0.55, 0.6, 0.6)
+   .filt(LP12, 10000).amp(30, 1000, 1.0, 3000).fx(0, AIRY).fxg(0.3).glue(0.3)
+   .tone().r(M2, A_SHAPE, -0.2).space().r(M4, D_DRY, 0.4)),
+P("VOICES", "Formant Pluck", "A pluck that says 'wow': MOD ENV sweeps the vowel",
+  "TONE", "VOWEL", "SPACE", "SWEEP", 57,
+  b.ex(PLUCK, 0.85, 0.65, 25).A(VOWEL, 0.5, 0.6, 0.75).echo(0.5, D8, SAME).menv(1, 350, 0.0, 200).r(MENV, A_SHAPE, -0.7)
+   .filt(LP12, 9000).amp(1, 800, 1.0, 900).fx(0, PLATE, 0.5).fxg(0.15).glue(0.35)
+   .tone().r(M2, A_SHAPE, -0.2).space().r(M4, FL_DST_EX_COLOR, 0.3)),
+P("VOICES", "Your Voice Room", "Load your own sample (LOAD in EXCITE): it sings every note in a singing room",
+  "TONE", "SING", "SPACE", "DRY", 60,
+  b.ex(VOICE, 0.8, 0.5, 80, 0.9).voice(USER, 0.2, 0.0, 1.0).dry(0.6).A(ROOM, 0.78, 0.55, 0.55, 0.6)
+   .filt(LP12, 9000).amp(10, 1000, 1.0, 2500).fx(0, HALL).fxg(0.25).glue(0.3)
+   .tone().r(M2, A_SHAPE, 0.4).space().r(M4, D_DRY, 0.4)),
+P("VOICES", "Your Voice Cloud", "Load your own sample: grains of it, pitched to every note, in a cloud",
+  "TONE", "SIZE", "SPACE", "DENSITY", 60,
+  b.ex(GRAINS, 0.8, 0.5, 150, 0.9).voice(USER, 0.2, 0.3, 1.0).dens(0.5).dry(0.5).A(CLOUD, 0.8, 0.55, 0.5, 0.6)
+   .filt(LP12, 9000).amp(30, 1000, 1.0, 3000).fx(0, HALL).fxg(0.25).glue(0.3)
+   .tone().r(M2, A_SHAPE, 0.4).space().r(M4, D_SUS, 0.3)),
+P("VOICES", "Chant", "A low choir chanting a slow-moving vowel",
+  "TONE", "VOWEL", "SPACE", "DEPTH", 48,
+  b.ex(VOICE, 0.8, 0.5, 100, 0.9).voice(CHOIR, 0.3, 0.0, 1.0).dry(0.5).A(VOWEL, 0.6, 0.5, 0.5, 0.5).Bb(ROOM, 0.75, 0.5, 0.5, 0.4)
+   .lfo(1, SMOOTH, 0.1).r(L2, A_SHAPE, 0.35).filt(LP12, 7000).amp(40, 1000, 1.0, 3000).fx(0, BIGHALL).fxg(0.25).glue(0.3, 0.3)
+   .tone().r(M2, A_SHAPE, 0.3).space().r(M4, B_LVL, 0.4)),
 
-  // ---------------------------------------------------------------- TEXTURES
-  P("TEXTURES", "Frozen Breath", "Grain cloud of breath and glass, frozen in a long tail",
-    "TONE", "POSITION", "SPACE", "FREEZE", 60,
-    b.voice(WHISPER, CLOUD, 0.8, 0.3, 0.1, 1.0, 0, 200, 0.6).o1(W_GLASS, 0.4, 0.25, 3, 0.3).filt(LP12, 7000).amp(800, 1000, 0.9, 3000)
-     .fx(0, REV(15, 150, 6000, 60, 40, 95), 0.7).fxg(0.55).tone().r(M2, FL_DST_G_POS, 0.6).space().r(M4, FL_DST_FX1_MIX, 0.3)),
-  P("TEXTURES", "Granular Ocean", "Slow, rolling grain waves",
-    "TONE", "POSITION", "SPACE", "WAVES", 48,
-    b.voice(CHOIR, CLOUD, 0.9, 0.1, 0.15, 1.0, 0, 300, 0.7).filt(LP24, 2500, 0.1).amp(1500, 1000, 0.9, 4000)
-     .lfo(1, SINE, 0.07).r(L2, FL_DST_AMP, 0.35).r(L2, FL_DST_CUTOFF, 0.2).fx(0, REV(8, 150, 5000, 50, 40, 90), 0.6).fxg(0.5)
-     .tone().r(M2, FL_DST_G_POS, 0.6).space().r(M4, FL_DST_LFO2_RATE, 1.0)),
-  P("TEXTURES", "Metal Rain", "Bell partials scattered by grains and resonators",
-    "TONE", "MORPH", "SPACE", "RING", 72,
-    b.o1(W_BELL, 0.7, 0.6, 3, 0.3).filt(HP, 400, 0.1).amp(5, 1500, 0.3, 2000).fx(0, GRN(50, 30, 0, 500, 20, 7), 0.5)
-     .fx(1, RES(57, 6, 3, 9000, 80, 0), 0.3).fx(2, REV(4, 130, 8000, 40, 20, 85)).fxg(0.45).tone().morph().space().r(M4, FL_DST_FX2_MIX, 0.6)),
-  P("TEXTURES", "Dark Matter", "Low, slowly churning drone",
-    "TONE", "MORPH", "SPACE", "CHURN", 36,
-    b.o1(W_FM, 0.6, 0.7, 5, 0.4).o2(W_HOLLOW, 0.8, 0.5, 3, 0.3, -1).sub(0.3).filt(LP24, 600, 0.35).amp(2000, 1000, 1.0, 4000)
-     .lfo(0, SMOOTH, 0.1).lfo(1, SMOOTH, 0.07).r(L1, FL_DST_O1_POS, 0.3).r(L2, FL_DST_CUTOFF, 0.25).fx(0, REV(10, 150, 3000, 60, 40, 90), 0.6).fxg(0.45)
-     .tone().morph().space().r(M4, FL_DST_LFO1_RATE, 1.0)),
-  P("TEXTURES", "Radio Ghosts", "Detuned voices through a broken radio",
-    "TONE", "TUNE", "SPACE", "STATIC", 60,
-    b.voice(EEH, CLOUD, 0.8, 0.3, 0.4, 0.8, 0, 100, 0.5).o1(W_DIGI, 0.6, 0.2).filt(BP, 1500, 0.3).amp(500, 1000, 0.9, 2000)
-     .fx(0, TAP(8, 40, 30, 40, 3500, -40), 1.0).fx(1, REV(4, 120, 4000, 40, 30, 80), 0.5).fxg(0.5).tone().r(M2, FL_DST_PITCH, 0.02).space().r(M4, FL_DST_NOISE, 0.3)),
-  P("TEXTURES", "Crystal Field", "Sparkling high grains over a soft pad",
-    "TONE", "MORPH", "SPACE", "SPARKLE", 72,
-    b.o1(W_GLASS, 0.8, 0.5, 5, 0.3).o2(W_BASIC, 0.2, 0.3, 3, 0.2, -1).filt(LP12, 9000).amp(600, 1000, 0.9, 2500)
-     .fx(0, GRN(40, 40, 12, 800, 30, 5), 0.4).fx(1, REV(6, 150, 9000, 50, 30, 90)).fxg(0.45).tone().morph().space().r(M4, FL_DST_FX1_MIX, 0.6)),
-  P("TEXTURES", "Reverse Tide", "Everything played backwards in one-bar swells",
-    "TONE", "MORPH", "SPACE", "TIDE", 60,
-    b.o1(W_SUPER, 0.4, 0.6, 5, 0.3).voice(OOH, VOICE, 0.4, 0.3, 0.0).filt(LP24, 3000, 0.1).amp(200, 800, 0.9, 1500)
-     .fx(0, RVS(4.0, 40, 0.0, 80, 30, 60), 0.6).fx(1, REV(5, 140, 6000, 45, 30, 85)).fxg(0.5).tone().morph().space().r(M4, FL_DST_FX1_P2, 0.4)),
-  P("TEXTURES", "Engine Room", "Industrial drone with a filtered, rhythmic hum",
-    "TONE", "MORPH", "SPACE", "HUM", 36,
-    b.o1(W_DIGI, 0.7, 0.6, 3, 0.4).noise(0.1).sub(0.3).filt(BP, 700, 0.5).amp(800, 1000, 1.0, 2000).lfoS(0, SQR, D16)
-     .r(L1, FL_DST_CUTOFF, 0.15).fx(0, TAP(10, 10, 20, 20, 5000, -50), 1.0).fx(1, REV(3, 120, 4000, 30, 20, 80), 0.4).fxg(0.4)
-     .tone().morph().space().r(M4, FL_DST_LFO1_RATE, 0.5)),
-  P("TEXTURES", "Underwater", "Muffled, bubbling choir under water",
-    "TONE", "BUBBLES", "SPACE", "DEPTH", 55,
-    b.voice(OOH, CLOUD, 0.8, 0.3, 0.2, 1.0, -3, 120, 0.4).o1(W_CHOIR, 0.2, 0.3).filt(LP24, 700, 0.4).amp(400, 1000, 0.9, 2000)
-     .lfo(0, SH, 6.0).r(L1, FL_DST_CUTOFF, 0.12).fx(0, CHO(0.2, 80, 3, 25, -0.5, 100), 0.6).fx(1, REV(4, 140, 2500, 50, 30, 90)).fxg(0.5)
-     .tone().r(M2, FL_DST_LFO1_RATE, 0.8).space().r(M4, FL_DST_CUTOFF, -0.3)),
-  P("TEXTURES", "Wind Chorus", "Breath and wind sweeping through a choir",
-    "TONE", "WIND", "SPACE", "GUST", 60,
-    b.voice(WHISPER, CLOUD, 0.6, 0.3, 0.5, 1.0, 0, 250, 0.8).noise(0.15).o1(W_CHOIR, 0.5, 0.3, 5, 0.3).filt(BP, 1200, 0.3).amp(1000, 1000, 0.9, 3000)
-     .lfo(0, SMOOTH, 0.25).r(L1, FL_DST_CUTOFF, 0.4).fx(0, REV(7, 150, 7000, 50, 40, 90), 0.6).fxg(0.5).tone().r(M2, FL_DST_NOISE, 0.3).space().r(M4, FL_DST_LFO1_RATE, 1.0)),
+// ============================================================== TEXTURES & DRONES
+P("TEXTURES", "Engine Hum", "A bowed comb an octave down with a sub under it",
+  "TONE", "HOLLOW", "SPACE", "SUB", 43,
+  b.ex(BOW, 0.8, 0.4, 200, 0.85).A(COMB, 0.65, 0.4, 0.5).sub(0.4).filt(LP24, 3500, 0.2).drive(0.2).amp(40, 1000, 1.0, 2500)
+   .fx(0, HALL, 0.5).fxg(0.2).glue(0.4, 0.35)
+   .tone(0.5).r(M2, A_SHAPE, 0.4).space().r(M4, D_SUB, 0.4)),
+P("TEXTURES", "Rusty Strings", "Crackling dust on rusty strings",
+  "TONE", "RUST", "SPACE", "DENSITY", 55,
+  b.ex(DUST, 0.85, 0.6, 100, 0.8).dens(0.4).A(STRING, 0.65, 0.55, 0.3).Bb(COMB, 0.55, 0.6, 0.3, 0.35)
+   .filt(LP12, 8000).drive(0.2).amp(5, 1000, 1.0, 2500).fx(0, HALL, 0.6).fxg(0.2).glue(0.35)
+   .tone().r(M2, A_SHAPE, 0.5).space().r(M4, FL_DST_EX_SUSTAIN, 0.3)),
+P("TEXTURES", "Night Drone", "A hollow wave in a long room, falling an octave underneath",
+  "TONE", "DEPTH", "SPACE", "MOTION", 48,
+  b.ex(WAVE, 0.7, 0.5, 300, 0.8).wave(W_HOLLOW, 0.5, 3, 0.2).dry(0.3).A(ROOM, 0.9, 0.5, 0.5, 0.6).Bb(SHIMMER, 0.75, 0.45, 0.0, 0.35)
+   .lfo(1, SMOOTH, 0.07).r(L2, D_CUT, 0.15).filt(LP24, 4000, 0.15).amp(80, 1000, 1.0, 4000).fx(0, BIGHALL).fxg(0.3).glue(0.3, 0.3, 0.0, 0.7)
+   .tone(0.5).r(M2, B_LVL, 0.5).space().r(M4, FL_DST_LFO2_RATE, 0.8)),
+P("TEXTURES", "Magnetic", "Breath through a hollow comb, warping with LFO 1",
+  "TONE", "HOLLOW", "SPACE", "WARP", 55,
+  b.ex(BREATH, 0.8, 0.5, 200, 0.85).A(COMB, 0.7, 0.5, 0.7).lfo(0, SMOOTH, 0.3).r(L1, A_PITCH, 0.008)
+   .filt(LP12, 8000).amp(30, 1000, 1.0, 2500).fx(0, CHO(0.3, 40, 3, 12, 0, 90), 0.5).fx(1, HALL).fxg(0.3).glue(0.3)
+   .tone().r(M2, A_SHAPE, -0.5).space().r(M4, A_PITCH, 0.01)),
+P("TEXTURES", "Radio Static Choir", "Static that sings vowels",
+  "TONE", "VOWEL", "SPACE", "STATIC", 60,
+  b.ex(DUST, 0.85, 0.65, 100, 0.85).dens(0.8).A(VOWEL, 0.62, 0.55, 0.25).lfo(1, SMOOTH, 0.2).r(L2, A_SHAPE, 0.4)
+   .filt(BP, 1800, 0.2).amp(5, 1000, 1.0, 2000).fx(0, TAP(8, 30, 30, 40, 4000, -40), 0.6).fx(1, HALL, 0.5).fxg(0.3).glue(0.35)
+   .tone().r(M2, A_SHAPE, 0.4).space().r(M4, D_FX1MIX, 0.4)),
+P("TEXTURES", "Deep Space", "A breath into a vast, slow cloud an octave down",
+  "TONE", "SIZE", "SPACE", "DEPTH", 55,
+  b.ex(BREATH, 0.8, 0.4, 300, 0.85).A(CLOUD, 0.92, 0.45, 0.7, 0.8, -1).Bb(ROOM, 0.85, 0.45, 0.4, 0.4)
+   .filt(LP24, 5000, 0.1).amp(80, 1000, 1.0, 4000).fx(0, BIGHALL).fxg(0.3).glue(0.3, 0.35, 0.0, 0.7)
+   .tone(0.5).r(M2, A_SHAPE, 0.3).space().r(M4, B_LVL, 0.4)),
+P("TEXTURES", "Glass Harmonics", "Bowed glass, high and pure",
+  "TONE", "MATERIAL", "SPACE", "BOW", 72,
+  b.ex(BOW, 0.75, 0.55, 250, 0.7).A(BODY, 0.85, 0.8, 0.9).filt(LP12, 13000).amp(60, 1000, 1.0, 4000)
+   .fx(0, AIRY).fxg(0.3).glue(0.3, 0.0, 0.3, 0.7)
+   .tone().r(M2, A_SHAPE, -0.3).space().r(M4, D_SUS, 0.3)),
+P("TEXTURES", "Thunder Sheet", "A dark metal sheet hit two octaves down",
+  "TONE", "MATERIAL", "SPACE", "RUMBLE", 48,
+  b.ex(BURST, 0.9, 0.4, 80).A(BODY, 0.8, 0.4, 0.95, 0.8, -2).Bb(ROOM, 0.8, 0.4, 0.3, 0.5, -1)
+   .filt(LP24, 4000, 0.1).amp(1, 1000, 1.0, 4000).fx(0, BIGHALL).fxg(0.25).glue(0.4, 0.4)
+   .tone(0.5).r(M2, A_SHAPE, -0.3).space().r(M4, B_LVL, 0.4)),
+P("TEXTURES", "Wind Harp", "Breath across long strings in a room",
+  "TONE", "DECAY", "SPACE", "WIND", 60,
+  b.ex(BREATH, 0.8, 0.55, 300, 0.85).A(STRING, 0.85, 0.55, 0.1).Bb(ROOM, 0.75, 0.55, 0.5, 0.45)
+   .lfo(1, SMOOTH, 0.25).r(L2, D_SUS, 0.3).filt(LP12, 9000).amp(60, 1000, 1.0, 3500).fx(0, HALL).fxg(0.25).glue(0.3)
+   .tone().r(M2, A_DEC, 0.15).space().r(M4, D_SUS, 0.2)),
+P("TEXTURES", "Ocean Comb", "Waves of breath through a slowly tuned comb",
+  "TONE", "HOLLOW", "SPACE", "WAVES", 55,
+  b.ex(BREATH, 0.85, 0.5, 300, 0.85).A(COMB, 0.6, 0.5, 0.4).lfo(1, SINE, 0.12).r(L2, D_SUS, -0.4).r(L2, D_CUT, 0.2)
+   .filt(LP12, 6000).amp(60, 1000, 1.0, 3500).fx(0, BIGHALL).fxg(0.3).glue(0.3)
+   .tone().r(M2, A_SHAPE, 0.4).space().r(M4, FL_DST_LFO2_RATE, 0.6)),
+P("TEXTURES", "Static Bloom", "Crackles in a room that blooms into a cloud",
+  "TONE", "BLOOM", "SPACE", "DENSITY", 60,
+  b.ex(DUST, 0.8, 0.6, 150, 0.85).dens(0.5).A(ROOM, 0.82, 0.55, 0.5).Bb(CLOUD, 0.85, 0.6, 0.6, 0.5).swell(0.8, D1BAR, false)
+   .filt(LP12, 9000).amp(5, 1000, 1.0, 3500).fx(0, BIGHALL).fxg(0.25).glue(0.3)
+   .tone().r(M2, B_LVL, 0.5).space().r(M4, FL_DST_EX_SUSTAIN, 0.2)),
+P("TEXTURES", "Drone Organ", "An organ through a comb and a long room",
+  "TONE", "HOLLOW", "SPACE", "PIPES", 48,
+  b.ex(WAVE, 0.7, 0.5, 200, 0.8).wave(W_ORGAN, 0.7, 1, 0.0).dry(0.4).A(COMB, 0.6, 0.5, 0.3, 0.5).Bb(ROOM, 0.85, 0.5, 0.4, 0.5)
+   .filt(LP12, 6000).amp(60, 1000, 1.0, 3500).fx(0, BIGHALL).fxg(0.25).glue(0.35, 0.3)
+   .tone().r(M2, A_SHAPE, 0.5).space().r(M4, D_DRY, 0.4)),
 
-  // ---------------------------------------------------------------- RHYTHM (sequencer and STUTTER)
-  P("RHYTHM", "Trance Gate", "Pad chopped into 1/16 by the sequencer",
-    "TONE", "MORPH", "SPACE", "GATE", 60,
-    b.o1(W_SUPER, 0.3, 0.8, 7, 0.35).filt(LP24, 4000, 0.15).amp(20, 500, 0.9, 300)
-     .seq({ 0, -1, 0, 0, -1, 0, -1, 0, 0, -1, 0, 0, -1, 0, -1, -1 }, D16).r(SEQ, FL_DST_AMP, 1.0)
-     .fx(0, DLY(0.75, 35, 0, 0, 10, 90), 0.3).fx(1, REV(2.5, 120, 7000, 30, 20, 80)).fxg(0.33).tone().morph().space().r(M4, FL_DST_AMP, 0.0)),
-  P("RHYTHM", "Sequenced Filter", "The sequencer plays a filter rhythm on every chord",
-    "TONE", "RESO", "SPACE", "DEPTH", 60,
-    b.o1(W_BASIC, 0.8, 0.8, 3, 0.2).filt(LP24, 500, 0.45).amp(5, 500, 0.9, 300)
-     .seq({ 1, 0.2, 0.6, 0.0, 0.8, 0.1, 0.4, 0.0, 1, 0.3, 0.7, 0.0, 0.9, 0.2, 0.5, -0.2 }, D16, 0.1).r(SEQ, FL_DST_CUTOFF, 0.45)
-     .fx(0, DLY(0.75, 30, 0, 0, 10, 80), 0.3).fx(1, REV(2, 110, 7000, 25, 15, 70)).fxg(0.3).tone().r(M2, FL_DST_RESO, 0.4).space().r(M4, FL_DST_CUTOFF, 0.0)),
-  P("RHYTHM", "Stutter Build", "STUTTER rolls from 1/8 to 1/64 over two bars: hold HOLD (or automate it) for a build-up",
-    "TONE", "MORPH", "SPACE", "BUILD", 60,
-    b.o1(W_SUPER, 0.3, 0.8, 5, 0.3).filt(LP24, 3500, 0.15).amp(10, 500, 0.9, 400).hold(ST_RATE_8)
-     .gesture(ST_RATE_8, ST_RATE_64, ST_RAMP_2BARS, 12, 0.8).fx(0, REV(2.5, 120, 7000, 30, 20, 80), 0.6).fxg(0.3).tone().morph().space()
-     .r(M4, FL_DST_CUTOFF, 0.4)),
-  P("RHYTHM", "Glitch Keys", "Keys broken up by a busy STUTTER pattern",
-    "TONE", "MORPH", "SPACE", "GLITCH", 60,
-    b.o1(W_FM, 0.3, 0.8).o2(W_DIGI, 0.4, 0.3).filt(LP12, 6000, 0.1, 0.2).amp(2, 1200, 0.4, 400)
-     .pattern("..6.3..T6..x3.6.").gesture(ST_RATE_16, ST_RATE_32, ST_RAMP_4, 0, 0.6, ST_REVERSE_ALTERNATE).fx(0, REV(1.8, 100, 7000, 25, 15, 70), 0.5).fxg(0.3)
-     .tone().morph().space().r(M4, FL_DST_STUTTER_MIX, -1.0)),
-  P("RHYTHM", "Pulse Arp", "Pitch steps from the sequencer give an arpeggio feel on held notes",
-    "TONE", "MORPH", "SPACE", "STEPS", 60,
-    b.o1(W_PULSE, 0.3, 0.8).o2(W_BASIC, 0.66, 0.3).filt(LP24, 2500, 0.2, 0.3).amp(2, 400, 0.6, 200).menv(1, 120, 0, 100)
-     .seq({ 0, 0.5, 0.2917, 1.0, 0.5, 0.2917, 0, 0.5 }, D16).r(SEQ, FL_DST_PITCH, 0.5).voices(6)
-     .fx(0, DLY(0.75, 30, 0, 0, 10, 90), 0.3).fx(1, REV(2, 110, 7000, 25, 15, 70)).fxg(0.3).tone().morph().space().r(M4, FL_DST_SUB, 0.0)),
-  P("RHYTHM", "Vocal Gate", "Choir gated in a syncopated rhythm",
-    "TONE", "VOWEL", "SPACE", "GATE", 60,
-    b.noO1().voice(CHOIR, VOICE, 0.9, 0.3, 0.0).filt(LP12, 9000).amp(10, 400, 0.9, 300)
-     .seq({ 0, -1, -1, 0, -1, -1, 0, -1, 0, -1, 0, -1, -1, 0, -1, -1 }, D16).r(SEQ, FL_DST_AMP, 1.0)
-     .fx(0, REV(2.5, 120, 7000, 30, 20, 80), 0.5).fxg(0.33).tone().r(M2, FL_DST_G_POS, 0.4).space().r(M4, FL_DST_AMP, 0.0)),
-  P("RHYTHM", "Tape Stop Pad", "Pad with a STUTTER tape-stop on the HOLD button",
-    "TONE", "MORPH", "SPACE", "STOP", 60,
-    b.o1(W_SUPER, 0.3, 0.8, 5, 0.3).filt(LP24, 4000, 0.1).amp(200, 600, 0.9, 800).hold(ST_RATE_8)
-     .gesture(ST_RATE_BAR, ST_RATE_BAR, ST_RAMP_2, 0, 1.0).fx(0, REV(3, 120, 7000, 35, 20, 80), 0.6).fxg(0.33).tone().morph().space()
-     .r(M4, FL_DST_CUTOFF, -0.3); b.p.st_hold = 0),
-  P("RHYTHM", "Wobble Seq", "Synced wobble whose speed changes per step",
-    "TONE", "MORPH", "SPACE", "WOBBLE", 41,
-    b.o1(W_SUPER, 0.3, 0.8, 3, 0.25).sub(0.3).mono(0, true).filt(LP24, 400, 0.4, 0.0, 0.3).amp(2, 300, 1.0, 100)
-     .lfoS(0, SINE, D8T, true).seq({ 0, 0, 0.5, 0.5, 0.25, 0.25, 1.0, -0.5 }, D8).r(SEQ, FL_DST_LFO1_RATE, 0.5).r(L1, FL_DST_CUTOFF, 0.4)
-     .fxg(0.1).tone().morph().space().r(M4, FL_DST_CUTOFF, 0.2)),
-  P("RHYTHM", "Ping Machine", "Short blips in a sequenced filter with ping-pong echoes",
-    "TONE", "MORPH", "SPACE", "ECHO", 72,
-    b.o1(W_GLASS, 0.5, 0.8).filt(BP, 2000, 0.4).amp(1, 150, 0.9, 120)
-     .seq({ 0, -1, 0, -1, 0, -0.8, -1, 0 }, D16).r(SEQ, FL_DST_AMP, 1.0).r(SEQ, FL_DST_CUTOFF, 0.3).fx(0, DLY(0.375, 55, 0.3, 0, 10, 100), 0.5).fx(1, REV(2, 110, 8000, 25, 15, 70), 0.4).fxg(0.45)
-     .tone(0.2).morph().space().r(M4, FL_DST_FX_FEEDBACK, 0.2)),
-  P("RHYTHM", "Half-Time Choir", "Choir with STUTTER repeats on the off-beats",
-    "TONE", "VOWEL", "SPACE", "REPEAT", 60,
-    b.noO1().voice(AAH, VOICE, 0.9, 0.3, 0.0).o2(W_CHOIR, 0.3, 0.25, 3, 0.2).filt(LP12, 8000).amp(50, 500, 0.9, 500)
-     .pattern("....8.......8.66").gesture(ST_RATE_8, ST_RATE_16, ST_RAMP_4, -12, 0.8).fx(0, REV(3, 130, 7000, 35, 20, 80), 0.5).fxg(0.35)
-     .tone().r(M2, FL_DST_G_POS, 0.4).space().r(M4, FL_DST_STUTTER_MIX, -1.0)),
+// ============================================================== RHYTHM & STUTTER
+P("RHYTHM", "Stutter Bells", "Bells chopped by the STUTTER pattern (press play in Logic)",
+  "TONE", "STUTTER", "SPACE", "MATERIAL", 67,
+  b.ex(MALLET, 0.85, 0.65, 10).A(BODY, 0.6, 0.65, 0.6).pattern("..6...3...6.T...", 1.0).gesture(ST_RATE_16, ST_RATE_32, ST_RAMP_4, 0, 0.7)
+   .filt(LP12, 11000).amp(1, 900, 1.0, 2000).fx(0, PLATE, 0.6).fxg(0.25).glue(0.3)
+   .tone().r(M2, D_STMIX, -0.6).space().r(M4, A_SHAPE, 0.3)),
+P("RHYTHM", "Reverse Stutter Choir", "A choir in a room, stuttered with every other repeat reversed",
+  "TONE", "STUTTER", "SPACE", "VOICE", 60,
+  b.ex(VOICE, 0.8, 0.5, 100, 0.9).voice(CHOIR, 0.3, 0.0, 1.0).dry(0.5).A(ROOM, 0.7, 0.55, 0.6, 0.6)
+   .pattern("6...8...6.6.4...", 1.0).gesture(ST_RATE_16, ST_RATE_16, ST_RAMP_4, 0, 0.9, ST_REVERSE_ALTERNATE)
+   .filt(LP12, 8000).amp(20, 1000, 1.0, 2000).fx(0, HALL, 0.7).fxg(0.25).glue(0.3)
+   .tone().r(M2, D_STMIX, -0.6).space().r(M4, D_DRY, 0.4)),
+P("RHYTHM", "Glitch Plucks", "Plucks broken into tiny repeats",
+  "TONE", "STUTTER", "SPACE", "DECAY", 64,
+  b.ex(PLUCK, 0.85, 0.65, 25).A(STRING, 0.55, 0.65, 0.15).pattern("3..x..6..3.x.T..", 1.0).gesture(ST_RATE_32, ST_RATE_64, ST_RAMP_8, 0, 0.6)
+   .filt(LP12, 11000).amp(1, 800, 1.0, 1200).fx(0, PLATE, 0.5).fxg(0.2).glue(0.35)
+   .tone().r(M2, D_STMIX, -0.6).space().r(M4, A_DEC, 0.3)),
+P("RHYTHM", "Pulse Room", "A supersaw room gated by the 16-step sequencer",
+  "TONE", "GATE", "SPACE", "ROOM", 60,
+  b.ex(WAVE, 0.7, 0.5, 20, 0.8).wave(W_SUPER, 0.2, 5, 0.3).dry(0.4).A(ROOM, 0.6, 0.55, 0.6, 0.5)
+   .seq({ 1, -1, 0.4, -1, 1, -1, -1, 0.6, 1, -1, 0.4, -1, 1, 0.2, -1, 0.6 }, D16).r(SEQ, D_AMP, 0.5)
+   .filt(LP24, 6000, 0.2).amp(5, 1000, 1.0, 600).fx(0, PLATE, 0.6).fxg(0.25).glue(0.4, 0.2)
+   .tone().r(M2, D_AMP, 0.0).space().r(M4, A_DEC, 0.3)),
+P("RHYTHM", "Tape Stop Keys", "Keys whose repeats fall an octave like a stopping tape",
+  "TONE", "STUTTER", "SPACE", "FALL", 60,
+  b.ex(MALLET, 0.85, 0.55, 12).A(STRING, 0.6, 0.55, 0.14).Bb(BODY, 0.5, 0.5, 0.0, 0.4)
+   .pattern("....4.......8...", 1.0).gesture(ST_RATE_16, ST_RATE_64, ST_RAMP_4, -12, 1.0)
+   .filt(LP12, 9000).amp(1, 900, 1.0, 1500).fx(0, TAP(4, 25, 20, 15, 7000, -50), 0.5).fx(1, PLATE, 0.5).fxg(0.25).glue(0.35)
+   .tone().r(M2, D_STMIX, -0.6).space().r(M4, D_FX1MIX, 0.5)),
+P("RHYTHM", "Dotted Echo Mallets", "Mallets into a dotted-eighth echo that rises a fifth",
+  "TONE", "ECHO", "SPACE", "FEEDBACK", 64,
+  b.ex(MALLET, 0.85, 0.65, 10).A(BODY, 0.55, 0.65, 0.33).Bb(ROOM, 0.55, 0.6, 0.7, 0.3)
+   .filt(LP12, 11000).amp(1, 800, 1.0, 1500).fx(0, DLY(0.75, 45, -0.1, 7, 20, 90), 0.5).fx(1, PLATE, 0.5).fxg(0.4).glue(0.3)
+   .tone().r(M2, D_FX1MIX, 0.4).space().r(M4, D_FX1, 0.3)),
+P("RHYTHM", "Reverse Gate Strings", "Bowed strings that swell backwards on every eighth, gated by the sequencer",
+  "TONE", "GATE", "SPACE", "SWELL", 57,
+  b.ex(BOW, 0.8, 0.5, 80, 0.85).A(STRING, 0.6, 0.5, 0.1).Bb(ROOM, 0.6, 0.5, 0.5, 0.4)
+   .seq({ 1, 0.2, -0.6, 0.4, 1, -0.6, 0.6, -1 }, D8, 0.6).r(SEQ, D_AMP, 0.45).swell(0.8, D8, false)
+   .filt(LP12, 7000).amp(5, 1000, 1.0, 1200).fx(0, HALL, 0.6).fxg(0.25).glue(0.35)
+   .tone().r(M2, D_AMP, 0.0).space().r(M4, D_SWELL, 0.3)),
+P("RHYTHM", "Seq Comb", "Breath through a comb whose filter is stepped by the sequencer",
+  "TONE", "STEPS", "SPACE", "HOLLOW", 55,
+  b.ex(BREATH, 0.85, 0.55, 30, 0.85).A(COMB, 0.6, 0.6, 0.2).seq({ 0.8, -0.6, 0.2, -0.2, 1, -0.8, 0.4, 0 }, D16).r(SEQ, D_CUT, 0.35)
+   .filt(LP24, 2500, 0.35).amp(5, 1000, 1.0, 1200).fx(0, DLY(0.5, 35, -0.2, 0, 20, 90), 0.4).fx(1, PLATE, 0.4).fxg(0.3).glue(0.35)
+   .tone().r(M2, D_RESO, 0.4).space().r(M4, A_SHAPE, 0.5)),
+P("RHYTHM", "Trance Strings", "Bowed strings chopped into a trance gate",
+  "TONE", "GATE", "SPACE", "ROOM", 60,
+  b.ex(BOW, 0.8, 0.55, 30, 0.9).A(STRING, 0.6, 0.55, 0.1).Bb(ROOM, 0.65, 0.55, 0.6, 0.4)
+   .seq({ 1, -1, 1, -1, 1, 1, -1, 1, -1, 1, -1, 1, 1, -1, 1, -1 }, D16).r(SEQ, D_AMP, 0.5)
+   .filt(LP12, 9000).amp(5, 1000, 1.0, 800).fx(0, PLATE, 0.6).fxg(0.25).glue(0.4)
+   .tone().r(M2, D_AMP, 0.0).space().r(M4, B_LVL, 0.4)),
+P("RHYTHM", "Broken Clock", "A ticking wooden bar, stuttered into triplets",
+  "TONE", "STUTTER", "SPACE", "MATERIAL", 72,
+  b.ex(MALLET, 0.85, 0.7, 6).A(BODY, 0.42, 0.7, 0.33).pattern("T..T..T..3..x...", 1.0).gesture(ST_RATE_16T, ST_RATE_32, ST_RAMP_8, 0, 0.5)
+   .filt(LP12, 12000).amp(1, 600, 1.0, 800).fx(0, PLATE, 0.4).fxg(0.2).glue(0.35)
+   .tone().r(M2, D_STMIX, -0.6).space().r(M4, A_SHAPE, 0.4)),
 
-  // ---------------------------------------------------------------- BELLS
-  P("BELLS", "Celesta", "Light, sweet celesta bells",
-    "TONE", "MORPH", "SPACE", "SHINE", 72,
-    b.o1(W_BELL, 0.2, 0.75).o2(W_BASIC, 0.0, 0.3, 1, 0, 1).filt(LP12, 10000).amp(1, 1500, 0.0, 1200)
-     .fx(0, REV(2.5, 100, 8000, 30, 15, 75), 0.5).fxg(0.3).tone().morph().space().r(M4, FL_DST_O1_POS, 0.4)),
-  P("BELLS", "Tubular", "Long, ringing church bell",
-    "TONE", "MORPH", "SPACE", "RING", 60,
-    b.o1(W_BELL, 0.6, 0.8).o2(W_FM, 0.6, 0.3).filt(LP12, 9000).amp(1, 4000, 0.0, 4000)
-     .fx(0, RES(48, 1, 3, 8000, 50, 0), 0.2).fx(1, REV(5, 140, 7000, 40, 25, 85)).fxg(0.4).tone().morph().space().r(M4, FL_DST_FX1_MIX, 0.5)),
-  P("BELLS", "FM Bell", "Classic digital FM bell",
-    "TONE", "INDEX", "SPACE", "DECAY", 72,
-    b.o1(W_FM, 0.7, 0.8).filt(LP12, 12000).amp(1, 2500, 0.0, 2000).menv(1, 1500, 0, 1000).r(MENV, FL_DST_O1_POS, 0.25)
-     .fx(0, CHO(0.4, 25, 2, 12, 0, 80), 0.3).fx(1, REV(3, 120, 8000, 30, 20, 80)).fxg(0.35).tone().r(M2, FL_DST_O1_POS, 0.3).space().r(M4, FL_DST_AMP, 0.0)),
-  P("BELLS", "Glass Marimba", "Short wooden-glass mallets",
-    "TONE", "MORPH", "SPACE", "MALLET", 64,
-    b.o1(W_GLASS, 0.1, 0.8).o2(W_HOLLOW, 0.0, 0.4).filt(LP12, 6000, 0.0, 0.2).amp(1, 600, 0.0, 500)
-     .fx(0, REV(1.8, 90, 7000, 20, 10, 65), 0.4).fxg(0.28).tone().morph().space().r(M4, FL_DST_CUTOFF, -0.3)),
-  P("BELLS", "Frozen Chimes", "Wind chimes frozen in an endless reverb",
-    "TONE", "MORPH", "SPACE", "FREEZE", 79,
-    b.o1(W_BELL, 0.8, 0.7, 3, 0.2).filt(HP, 300).amp(1, 2500, 0.0, 3000).spread(0.8)
-     .fx(0, REV(20, 150, 9000, 60, 30, 95), 0.7).fxg(0.5).tone().morph().space().r(M4, FL_DST_FX1_MIX, 0.3)),
-  P("BELLS", "Dream Box", "Music box through a soft shimmer",
-    "TONE", "MORPH", "SPACE", "SHIMMER", 76,
-    b.o1(W_BELL, 0.3, 0.7).o2(W_GLASS, 0.2, 0.3).filt(LP12, 9000).amp(1, 1800, 0.0, 1500)
-     .fx(0, PIT(12, 4, 80, 30, 8000, 0), 0.25).fx(1, REV(4, 130, 8000, 40, 25, 85)).fxg(0.4, 0.2).tone().morph().space().r(M4, FL_DST_FX1_MIX, 0.5)),
-  P("BELLS", "Gamelan", "Bright, slightly out-of-tune metallic gongs",
-    "TONE", "MORPH", "SPACE", "DETUNE", 67,
-    b.o1(W_BELL, 0.9, 0.7).o2(W_BELL, 0.5, 0.5, 1, 0, 0, 0, 18).filt(LP12, 9000).amp(1, 3000, 0.0, 2500)
-     .fx(0, REV(3, 120, 7000, 35, 20, 80), 0.5).fxg(0.35).tone().morph().space().r(M4, FL_DST_O2_PITCH, 0.01)),
-  P("BELLS", "Space Bells", "Bells with long delays and a slow pitch drift",
-    "TONE", "MORPH", "SPACE", "DRIFT", 72,
-    b.o1(W_BELL, 0.5, 0.7).o2(W_GLASS, 0.4, 0.3).filt(LP12, 9000).amp(1, 2500, 0.0, 2500).lfo(1, SMOOTH, 0.15)
-     .fx(0, DLY(1.5, 55, -0.2, 0, 40, 100), 0.45).fx(1, REV(6, 150, 8000, 50, 30, 90)).fxg(0.45).tone().morph().space().r(M4, FL_DST_PITCH, 0.0)
-     .r(L2, FL_DST_PITCH, 0.003)),
+// ============================================================== BASS
+P("BASS", "Sub String", "A plucked bass string with a sine sub",
+  "TONE", "DECAY", "SPACE", "SUB", 36,
+  b.ex(PLUCK, 0.9, 0.5, 30).A(STRING, 0.5, 0.45, 0.05).sub(0.5).filt(LP24, 2500, 0.15).amp(1, 800, 1.0, 400)
+   .fxg(0.0).glue(0.4, 0.4, 0.0, 0.4).voices(4)
+   .tone(0.5).r(M2, A_DEC, 0.3).space().r(M4, D_SUB, 0.4)),
+P("BASS", "Bowed Bass", "A dark bowed double bass",
+  "TONE", "BOW", "SPACE", "ROSIN", 36,
+  b.ex(BOW, 0.85, 0.4, 80, 0.9).A(STRING, 0.65, 0.4, 0.05).sub(0.2).filt(LP24, 2000, 0.1).amp(30, 1000, 1.0, 500)
+   .fx(0, PLATE, 0.3).fxg(0.1).glue(0.4, 0.4, 0.0, 0.4).voices(4)
+   .tone(0.5).r(M2, D_SUS, 0.2).space().r(M4, D_COLOR, 0.4)),
+P("BASS", "Body Bass", "A round, struck body with a sub",
+  "TONE", "MATERIAL", "SPACE", "SUB", 36,
+  b.ex(MALLET, 0.9, 0.45, 15).A(BODY, 0.5, 0.45, 0.0).sub(0.5).filt(LP24, 2200, 0.1).amp(1, 900, 1.0, 400)
+   .fxg(0.0).glue(0.4, 0.4, 0.0, 0.4).voices(4)
+   .tone(0.5).r(M2, A_SHAPE, 0.3).space().r(M4, D_SUB, 0.4)),
+P("BASS", "Comb Bass", "A hollow comb pluck, mono with glide",
+  "TONE", "HOLLOW", "SPACE", "GLIDE", 36,
+  b.ex(PLUCK, 0.9, 0.6, 25).A(COMB, 0.45, 0.5, 0.35).sub(0.4).filt(LP24, 3000, 0.2).drive(0.2).amp(1, 700, 1.0, 300).mono(40)
+   .fxg(0.0).glue(0.4, 0.4, 0.0, 0.4)
+   .tone(0.5).r(M2, A_SHAPE, 0.4).space().r(M4, D_DRIVE, 0.5)),
+P("BASS", "Room Bass", "A low, tuned room thump",
+  "TONE", "SING", "SPACE", "SUB", 36,
+  b.ex(MALLET, 0.9, 0.45, 20).A(ROOM, 0.45, 0.45, 0.9).sub(0.4).filt(LP24, 2500, 0.1).amp(1, 900, 1.0, 500)
+   .fxg(0.0).glue(0.4, 0.4, 0.0, 0.45).voices(4)
+   .tone(0.5).r(M2, A_SHAPE, -0.3).space().r(M4, D_SUB, 0.4)),
+P("BASS", "Reverse Bass", "A bass string answered by its own reversed echo on the eighth",
+  "TONE", "BACKWARDS", "SPACE", "SUB", 36,
+  b.ex(PLUCK, 0.9, 0.5, 30).A(STRING, 0.5, 0.45, 0.05).sub(0.35).echo(0.8, D8, SAME, 0.8)
+   .filt(LP24, 2500, 0.15).amp(1, 800, 1.0, 400).fxg(0.0).glue(0.4, 0.4, 0.0, 0.4).voices(4)
+   .tone(0.5).r(M2, D_ECHO, 0.2).space().r(M4, D_SUB, 0.4)),
+P("BASS", "Growl Vowel Bass", "A supersaw growling 'oh-ah' through a vowel, mono with glide",
+  "TONE", "VOWEL", "SPACE", "GROWL", 36,
+  b.ex(WAVE, 0.8, 0.5, 10, 0.9).wave(W_SUPER, 0.1, 3, 0.2).A(VOWEL, 0.5, 0.5, 0.6).sub(0.4).drive(0.3)
+   .lfoS(0, TRI, D8, true).r(L1, A_SHAPE, 0.25).filt(LP24, 3500, 0.2).amp(3, 800, 1.0, 300).mono(60)
+   .fxg(0.0).glue(0.45, 0.4, 0.0, 0.4)
+   .tone(0.5).r(M2, A_SHAPE, 0.3).space().r(M4, D_DRIVE, 0.5)),
+P("BASS", "Deep Pulse", "A sine-ish bass comb pulsing with the sequencer",
+  "TONE", "GATE", "SPACE", "SUB", 36,
+  b.ex(WAVE, 0.8, 0.5, 10, 0.9).wave(W_BASIC, 0.3, 1, 0.0).A(COMB, 0.4, 0.4, 0.0, 0.5).sub(0.5)
+   .seq({ 1, -1, 0.5, -1, 1, -1, 0.5, 0.2 }, D16).r(SEQ, D_AMP, 0.45).filt(LP24, 2000, 0.15).amp(2, 800, 1.0, 300)
+   .fxg(0.0).glue(0.45, 0.4, 0.0, 0.4).voices(4)
+   .tone(0.5).r(M2, D_AMP, 0.0).space().r(M4, D_SUB, 0.3)),
 
-  // ---------------------------------------------------------------- FX
-  P("FX", "Riser", "White-noise riser: hold a note and turn RISE (or automate it) over 4-8 bars",
-    "TONE", "MORPH", "SPACE", "RISE", 60,
-    b.o1(W_SUPER, 0.5, 0.4, 7, 0.6).noise(0.5).filt(BP, 300, 0.4).amp(200, 500, 1.0, 1500)
-     .r(M4, FL_DST_CUTOFF, 0.9).r(M4, FL_DST_PITCH, 0.5).r(M4, FL_DST_FX_FEEDBACK, 0.3).fx(0, REV(4, 140, 8000, 40, 20, 85), 0.6).fxg(0.4)
-     .tone().morph().space()),
-  P("FX", "Downlifter", "Falls down two octaves as RISE goes to 100 %",
-    "TONE", "MORPH", "SPACE", "FALL", 72,
-    b.o1(W_SYNC, 0.5, 0.6, 5, 0.4).noise(0.3).filt(LP24, 6000, 0.2).amp(10, 500, 1.0, 1500)
-     .r(M4, FL_DST_PITCH, -1.0).r(M4, FL_DST_CUTOFF, -0.6).fx(0, REV(4, 140, 6000, 40, 20, 85), 0.6).fxg(0.4).tone().morph().space()),
-  P("FX", "Laser Zap", "Fast pitch-drop zaps",
-    "TONE", "MORPH", "SPACE", "ZAP", 84,
-    b.o1(W_SYNC, 0.7, 0.8).filt(LP12, 9000).amp(1, 300, 0.0, 200).menv(1, 200, 0.0, 150).r(MENV, FL_DST_PITCH, 1.0)
-     .fx(0, DLY(0.25, 40, 0.3, 0, 0, 100), 0.4).fxg(0.4).tone().morph().space().r(M4, FL_DST_PITCH, -0.5)),
-  P("FX", "Alien Talk", "Random vowels and pitch: an alien voice",
-    "TONE", "SPEED", "SPACE", "WEIRD", 60,
-    b.noO1().voice(AAH, VOICE, 0.9, 0.3, 0.0, 0.4).filt(BP, 1500, 0.3).amp(5, 300, 0.9, 300)
-     .lfo(0, SH, 8.0).r(L1, FL_DST_G_POS, 0.4).r(L1, FL_DST_PITCH, 0.15).fx(0, REV(2, 120, 6000, 30, 20, 80), 0.5).fxg(0.35)
-     .tone().r(M2, FL_DST_LFO1_RATE, 0.8).space().r(M4, FL_DST_G_FORMANT, 0.5)),
-  P("FX", "Impact Boom", "Deep hit with a long, dark tail",
-    "TONE", "MORPH", "SPACE", "TAIL", 31,
-    b.o1(W_BASIC, 0.0, 0.8).noise(0.4).sub(0.6).filt(LP24, 2000, 0.1, 0.6).amp(1, 1500, 0.0, 2500).menv(1, 400, 0, 300).r(MENV, FL_DST_PITCH, 0.4)
-     .fx(0, REV(8, 150, 2500, 40, 10, 90), 0.6).fxg(0.4).tone().morph().space().r(M4, FL_DST_FX1_P1, 0.3)),
-  P("FX", "Siren Sweep", "Slow up-and-down siren",
-    "TONE", "SPEED", "SPACE", "DEPTH", 72,
-    b.o1(W_HOLLOW, 0.6, 0.7).filt(LP12, 6000).amp(50, 500, 1.0, 600).lfo(0, TRI, 0.5).r(L1, FL_DST_PITCH, 0.25)
-     .fx(0, DLY(0.75, 40, 0, 0, 20, 90), 0.3).fx(1, REV(3, 120, 6000, 30, 20, 80)).fxg(0.4).tone().r(M2, FL_DST_LFO1_RATE, 1.0).space().r(M4, FL_DST_PITCH, 0.0)),
-  P("FX", "Broken Transmission", "Digital noise, sample-and-hold pitch and a crushed tape",
-    "TONE", "SPEED", "SPACE", "CRUSH", 60,
-    b.o1(W_DIGI, 0.9, 0.6).noise(0.15).filt(BP, 2000, 0.4).amp(1, 300, 0.8, 200).lfo(0, SH, 12.0).r(L1, FL_DST_PITCH, 0.3).r(L1, FL_DST_CUTOFF, 0.3)
-     .fx(0, TAP(10, 30, 40, 60, 4000, -40), 1.0).fx(1, REV(1.5, 90, 5000, 20, 10, 60), 0.4).fxg(0.5).tone().r(M2, FL_DST_LFO1_RATE, 1.0).space().r(M4, FL_DST_FX1_P1, 0.0)),
-  P("FX", "Infinite Spiral", "Shimmer feedback that keeps climbing while you hold the chord",
-    "TONE", "MORPH", "SPACE", "SPIRAL", 60,
-    b.o1(W_CHOIR, 0.4, 0.6, 5, 0.3).filt(LP12, 6000).amp(500, 1000, 0.9, 3000)
-     .fx(0, PIT(12, 5, 90, 50, 7000, 0), 0.4).fx(1, REV(5, 150, 7000, 50, 30, 90)).fxg(0.5, 0.35).tone().morph().space().r(M4, FL_DST_FX_FEEDBACK, 0.4)),
+// ============================================================== FX & TRANSITIONS
+P("FX", "Riser Room", "Hold a note: a breath rises through a singing room over two bars",
+  "TONE", "RISE", "SPACE", "SING", 60,
+  b.ex(BREATH, 0.85, 0.4, 300, 0.9).A(ROOM, 0.85, 0.5, 0.5).swell(0.9, D2BAR, false)
+   .r(M2, D_CUT, 0.5).filt(LP24, 2000, 0.2).menv(4000, 3000, 1.0, 1000).r(MENV, D_CUT, 0.5).amp(5, 1000, 1.0, 2500)
+   .fx(0, BIGHALL).fxg(0.3).glue(0.3)
+   .tone().space().r(M4, A_SHAPE, 0.4)),
+P("FX", "Reverse Impact", "A huge hit that sucks in over a bar and lands",
+  "TONE", "SWELL", "SPACE", "SIZE", 36,
+  b.ex(BURST, 0.9, 0.45, 80).A(BODY, 0.8, 0.45, 0.95, 0.8, -1).Bb(ROOM, 0.85, 0.45, 0.3, 0.6)
+   .swell(1.0, D1BAR, true).sub(0.4).filt(LP24, 5000, 0.1).amp(1, 1000, 1.0, 4000).fx(0, BIGHALL).fxg(0.3).glue(0.45, 0.4)
+   .tone(0.5).r(M2, D_SWELL, -0.6).space().r(M4, B_LVL, 0.4)),
+P("FX", "Downlifter", "A breath falling two octaves through a shimmer",
+  "TONE", "FALL", "SPACE", "SPIRAL", 72,
+  b.ex(BREATH, 0.85, 0.55, 100, 0.9).A(SHIMMER, 0.7, 0.55, 0.0).menv(5, 4000, 0.0, 1000).r(MENV, D_PITCH, 1.0)
+   .filt(LP12, 9000).amp(5, 1000, 1.0, 2500).fx(0, BIGHALL).fxg(0.3).glue(0.3)
+   .tone().r(M2, D_PITCH, -0.5).space().r(M4, A_DEC, 0.2)),
+P("FX", "Laser Strings", "Plucks that zap down in pitch",
+  "TONE", "ZAP", "SPACE", "DECAY", 72,
+  b.ex(PLUCK, 0.9, 0.7, 25).A(STRING, 0.55, 0.7, 0.1).menv(1, 180, 0.0, 100).r(MENV, A_PITCH, 0.5)
+   .filt(LP12, 11000).amp(1, 600, 1.0, 600).fx(0, DLY(0.5, 35, 0.0, 0, 10, 90), 0.4).fx(1, PLATE, 0.4).fxg(0.3).glue(0.35)
+   .tone().r(M2, A_PITCH, 0.3).space().r(M4, A_DEC, 0.3)),
+P("FX", "Alien Voice", "A voice through a vowel moving far too fast",
+  "TONE", "TALK", "SPACE", "SPEED", 60,
+  b.ex(VOICE, 0.85, 0.5, 60, 0.9).voice(EEH, 0.3, 0.4, 0.3).dry(0.3).A(VOWEL, 0.55, 0.6, 0.5).lfo(0, SH, 7.0).r(L1, A_SHAPE, 0.6)
+   .filt(LP12, 9000).amp(5, 1000, 1.0, 1200).fx(0, CHO(1.5, 60, 2, 8, 0, 90), 0.5).fx(1, PLATE, 0.5).fxg(0.3).glue(0.35)
+   .tone().r(M2, A_SHAPE, 0.3).space().r(M4, FL_DST_LFO1_RATE, 0.5)),
+P("FX", "Explosion Cloud", "A low blast frozen into a cloud",
+  "TONE", "SIZE", "SPACE", "FREEZE", 36,
+  b.ex(BURST, 0.9, 0.35, 120).A(CLOUD, 0.9, 0.45, 0.7, 0.8, -1).Bb(BODY, 0.6, 0.4, 0.95, 0.4, -2).sub(0.3)
+   .filt(LP24, 5000, 0.1).amp(1, 1000, 1.0, 4000).fx(0, BIGHALL).fxg(0.3).glue(0.45, 0.4)
+   .tone(0.5).r(M2, A_SHAPE, 0.3).space().r(M4, A_DEC, 0.1)),
+P("FX", "Suck In", "A breath that inhales over two bars and strikes",
+  "TONE", "SWELL", "SPACE", "ROOM", 60,
+  b.ex(BREATH, 0.85, 0.5, 200, 0.9).A(ROOM, 0.8, 0.55, 0.5).Bb(STRING, 0.6, 0.55, 0.1, 0.5).swell(0.9, D2BAR, true)
+   .filt(LP12, 9000).amp(5, 1000, 1.0, 2500).fx(0, BIGHALL).fxg(0.3).glue(0.35)
+   .tone().r(M2, D_SWELL, -0.5).space().r(M4, B_LVL, 0.4)),
+P("FX", "Infinite Spiral", "A bowed shimmer that keeps climbing, fed back through SPACE",
+  "TONE", "INTERVAL", "SPACE", "FEEDBACK", 60,
+  b.ex(BOW, 0.75, 0.5, 300, 0.8).A(SHIMMER, 0.9, 0.6, 0.6).filt(LP12, 10000).amp(60, 1000, 1.0, 5000)
+   .fx(0, PIT(12, 6, 90, 40, 7000, 0), 0.5).fx(1, BIGHALL).fxg(0.35, 0.3).glue(0.3, 0.1, 0.2, 0.7)
+   .tone().r(M2, A_SHAPE, -0.2).space().r(M4, D_FXFB, 0.5)),
 };
+#undef P
 
 constexpr int kCount = (int) (sizeof kPresets / sizeof kPresets[0]);
 
-// level trims (dB) per preset, measured with the render tool so every preset plays at about the same loudness
-const double kFlTrim[] = { 2.1, 2.2, -1.2, 2.5, -3.4, -0.3, -4.8, -0.7, -1.3, 0.1, -4.1, -7.2, 3.6, -0.1, 4.6, 3.8, -1.6, -3.3, -0.1, -0.6, 0.5, 3.6, 16, -1.6, 3.0, -2.6, 13.9, 13.7, 1.7, 5.2, -2.2, 12.1, 10.4, 15.2, -0.3, 7.0, 1.9, 0.7, 2.0, 1.2, -0.6, 3.1, 2.0, 0.2, -1.2, 1.8, 1.7, 4.8, 3.1, -2.7, -0.5, 6.0, 5.0, 0.6, 7.4, 1.1, -0.3, -0.2, 3.5, 6.4, 1.3, 10.9, 5.8, 3.1, 0.1, 5.3, 8.5, -1.3, 7.1, -0.3, 5.1, -4.5, 7.6, -6.2, 7.5, 3.5, 3.7, 6.5, 0.7, 9.5, 3.5, -1.8, 1.0, -1.7, -0.9, 8.9, 0.5, 3.3, 13.0, 1.2, 0.0, 3.0, -0.6, 5.5, 2.7, 2.3, -0.7, 2.7, 9.1, 4.4, 12.7, 6.6, -2.7, -5.4, 8.0, 1.1 };
-const int kFlTrimCount = 106;
-
 }  // namespace
+
+// level trims (dB) measured with tools: every preset's loudest 300 ms at macros 0 lands near -13 dBFS
+const double kFlTrim[] = {
+  2.45, 2.74, 4.00, 4.85, 3.26, 6.85, 2.60, 3.94, 2.08, 9.61,
+  4.14, 6.32, 4.43, 2.10, 7.24, 5.08, -1.07, 2.13, 1.89, 3.79,
+  0.39, 4.38, 7.35, 2.26, 4.78, -0.37, 3.84, -8.97, 2.92, 3.63,
+  2.91, 6.89, 0.93, 2.24, 2.63, -0.72, 2.28, 2.90, -1.30, 5.05,
+  -0.74, 2.19, 3.75, 2.49, 3.02, 1.58, -3.27, 4.18, 3.85, 6.73,
+  -0.92, 2.57, 4.59, 10.25, -1.93, 0.69, 6.41, 1.92, 2.92, 5.15,
+  2.79, 2.34, 4.85, 1.91, 1.43, 2.62, 6.88, 2.33, 3.41, 2.15,
+  1.83, 3.44, 12.09, 2.71, 1.92, 2.37, 1.55, 3.27, 5.34, 3.41,
+  0.97, 1.76, 4.56, 2.77, 1.97, 7.88, -4.66, 2.51, 5.40, 2.06,
+  5.87, -1.46, 4.40, 1.71, 5.64, -0.60, 5.16, 1.77, 4.03, 1.80,
+  8.05, 3.58, 2.18, 2.48, 6.17, -3.26, 3.56, 5.47, 3.26, 3.45,
+  0.96, 2.66, 3.32, -0.54, 2.37, 3.27, 1.50,
+};
+const int kFlTrimCount = (int) (sizeof kFlTrim / sizeof kFlTrim[0]);
 
 extern "C" {
 
@@ -629,23 +789,23 @@ void fl_preset_params(int i, fl_params* p) {
   if (! p) return;
   const double out = p->output_db, bpm = p->bpm;
   fl_default_params(p);
-  // a clean slate: one oscillator, no FX, no routes
-  p->osc[1].on = 0;
+  // a clean slate: one engine, no SPACE modules, no routes
+  p->eng[1].type = FL_E_OFF;
   for (int s = 0; s < TC_SLOTS; ++s) tc_default_slot(TC_T_OFF, &p->fx[s]);
   for (auto& r : p->route) r = { 0, 0, 0.0 };
   p->fx_mix = 0.3;
   B b(*p);
   const Preset& pr = kPresets[clampv(i, 0, kCount - 1)];
   pr.fn(b);
-  // every preset answers a short key press: slow swells come from the filter, MOD ENV and FX, not from a long AMP attack
-  if (std::strcmp(pr.group, "FX") != 0) p->amp.a_ms = std::min(p->amp.a_ms, 250.0);
+  // every preset answers a short key press: slow swells come from REVERSE, the engines and SPACE, not from a long AMP attack
+  if (std::strcmp(pr.group, "FX") != 0) p->amp.a_ms = std::min(p->amp.a_ms, 120.0);
   p->output_db = out; p->bpm = bpm;
   for (double& m : p->macro) m = 0.0;
   p->fx_freeze = 0; p->st_hold = 0;
   if (i >= 0 && i < kFlTrimCount) p->volume_db += kFlTrim[i];
 }
 
-const char* fl_random_macro_name(int m) { static const char* n[4] = { "TONE", "MORPH", "SPACE", "MOTION" }; return n[clampv(m, 0, 3)]; }
+const char* fl_random_macro_name(int m) { static const char* n[4] = { "TONE", "SHAPE", "SPACE", "REVERSE" }; return n[clampv(m, 0, 3)]; }
 
 void fl_random_params(fl_params* p, unsigned seed) {
   if (! p) return;
@@ -657,23 +817,24 @@ void fl_random_params(fl_params* p, unsigned seed) {
   for (int sl = 0; sl < TC_SLOTS; ++sl) tc_default_slot(TC_T_OFF, &p->fx[sl]);
   for (auto& r : p->route) r = { 0, 0, 0.0 };
   B b(*p);
-  const int kind = pick(4);   // 0 pad, 1 pluck, 2 keys, 3 voice
-  const int waves[] = { W_BASIC, W_SUPER, W_VOCAL, W_CHOIR, W_GLASS, W_FM, W_HOLLOW, W_BELL, W_SYNC, W_PULSE, W_ORGAN, W_DIGI };
-  b.o1(waves[pick(12)], rnd(), 0.75, 1 + 2 * pick(4), 0.1 + 0.4 * rnd());
-  if (rnd() < 0.7) b.o2(waves[pick(12)], rnd(), 0.3 + 0.3 * rnd(), 1 + 2 * pick(3), 0.1 + 0.3 * rnd(), pick(3) - 1, rnd() < 0.3 ? 7 : 0);
-  if (kind == 3) b.voice(pick(FL_GS_USER), rnd() < 0.7 ? VOICE : CLOUD, 0.8, 0.1 + 0.5 * rnd(), rnd() < 0.5 ? 0.0 : 0.3, 0.6 + 0.4 * rnd(), 0, 60 + 200 * rnd(), 0.1 + 0.4 * rnd());
-  const int ft[] = { LP24, LP24, LP12, LP12 };
-  b.filt(ft[pick(4)], 600 + 6000 * rnd() * rnd(), 0.05 + 0.4 * rnd(), kind == 1 ? 0.5 + 0.3 * rnd() : 0.3 * rnd());
-  if (kind == 0 || kind == 3) b.amp(200 + 800 * rnd(), 1000, 0.85, 1000 + 2000 * rnd());
-  else if (kind == 1) b.amp(1, 250 + 500 * rnd(), 0.0, 300).menv(1, 200 + 300 * rnd(), 0.0, 200);
-  else b.amp(2, 1200 + 1000 * rnd(), 0.3, 500);
-  if (rnd() < 0.5) b.lfo(1, pick(2) ? SMOOTH : SINE, 0.05 + 0.4 * rnd()).r(L2, rnd() < 0.5 ? FL_DST_CUTOFF : FL_DST_O1_POS, 0.1 + 0.2 * rnd());
-  if (rnd() < 0.5) b.fx(0, CHO(0.2 + rnd(), 30 + 30 * rnd(), (double) (2 + pick(3)), 10 + 10 * rnd(), 0, 90), 0.5);
-  else if (rnd() < 0.5) b.fx(0, DLY(rnd() < 0.5 ? 0.75 : 0.5, 25 + 30 * rnd(), -0.2, 0, 20, 80), 0.35);
-  b.fx(1, REV(1.5 + 5 * rnd(), 80 + 70 * rnd(), 5000 + 3000 * rnd(), 30, 20, 80));
-  b.fxg(0.25 + 0.2 * rnd()).tone().morph().space().r(M4, rnd() < 0.5 ? FL_DST_DETUNE : FL_DST_LFO2_RATE, 0.5);
+  const int exs[] = { BURST, MALLET, PLUCK, BREATH, BOW, DUST, WAVE, VOICE, GRAINS };
+  const int ex = exs[pick(9)];
+  const bool held = ex == BREATH || ex == BOW || ex == DUST || ex == WAVE || ex == VOICE || ex == GRAINS;
+  b.ex(ex, 0.8, 0.35 + 0.5 * rnd(), held ? 80 + 200 * rnd() : 8 + 40 * rnd(), held ? 0.8 : 0.0).dens(0.2 + 0.5 * rnd());
+  if (ex == WAVE) { const int w[] = { W_SUPER, W_HOLLOW, W_ORGAN, W_CHOIR, W_VOCAL, W_BASIC }; b.wave(w[pick(6)], rnd(), 1 + 2 * pick(3), 0.2 + 0.2 * rnd()).dry(0.3); }
+  if (ex == VOICE || ex == GRAINS) b.voice(pick(FL_GS_USER), 0.2 + 0.3 * rnd(), ex == GRAINS ? 0.3 : 0.0, 1.0).dry(0.4);
+  const int engs[] = { ROOM, STRING, BODY, SHIMMER, CLOUD, VOWEL, COMB };
+  b.A(engs[pick(7)], 0.5 + 0.35 * rnd(), 0.35 + 0.5 * rnd(), rnd());
+  if (rnd() < 0.65) b.Bb(engs[pick(7)], 0.5 + 0.35 * rnd(), 0.35 + 0.5 * rnd(), rnd(), 0.35 + 0.3 * rnd(), rnd() < 0.25 ? 1 : 0);
+  const double rv = rnd();
+  if (rv < 0.3) b.swell(0.8 + 0.2 * rnd(), pick(2) ? D2 : D4, rnd() < 0.6);
+  else if (rv < 0.6) b.echo(0.5 + 0.4 * rnd(), pick(3) == 0 ? D8 : (pick(2) ? D4 : D2), rnd() < 0.25 ? UP : SAME, 0.7 + 0.3 * rnd());
+  b.filt(LP12, 6000 + 6000 * rnd()).amp(held ? 30 : 1, 1000, 1.0, 1500 + 2000 * rnd());
+  if (rnd() < 0.5) b.fx(0, HALL, 0.8); else b.fx(0, AIRY, 0.8);
+  b.fxg(0.2 + 0.15 * rnd()).glue(0.3);
+  b.tone().r(M2, A_SHAPE, 0.4).space().r(M4, rv < 0.3 ? D_SWELL : D_ECHO, 0.5);
   p->output_db = out; p->bpm = bpm;
-  p->volume_db = kind == 1 ? 0.0 : -2.0;
+  p->volume_db = 0.0;
 }
 
 }  // extern "C"

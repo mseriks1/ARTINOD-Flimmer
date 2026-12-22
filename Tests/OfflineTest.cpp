@@ -184,6 +184,7 @@ int main (int argc, char** argv)
         FlimmerProcessor a;
         setup (a, fs, 512, 2);
         a.setCurrentProgram (57);
+        setP (a, fl::id::eng (1, "dec"), 0.33f);
         setP (a, fl::id::macro (1), 0.4f);
         setP (a, "fcut", 1234.f);
         a.setMacroName (2, "WIDE");
@@ -196,6 +197,7 @@ int main (int argc, char** argv)
         setup (b, fs, 512, 2);
         b.setStateInformation (mb.getData(), (int) mb.getSize());
         CHECK (std::abs (param (b, "fcut") - 1234.f) < 1.f, "cutoff restored");
+        CHECK (std::abs (param (b, fl::id::eng (1, "dec")) - 0.33f) < 0.001f, "engine B ring restored");
         CHECK (std::abs (param (b, fl::id::macro (1)) - 0.4f) < 0.001f, "macro restored");
         CHECK (b.macroName (2) == "WIDE", "macro name restored");
         CHECK (b.presetTitle() == a.presetTitle(), "title restored: " + b.presetTitle());
@@ -209,6 +211,26 @@ int main (int argc, char** argv)
         c.getStateInformation (mc);
         b.setStateInformation (mc.getData(), (int) mc.getSize());
         CHECK (b.sampleName().isEmpty(), "a session without a sample clears it");
+    }
+
+    // ---- a FLIMMER 0.1 session (the old engine) opens on the first preset instead of a broken sound
+    {
+        FlimmerProcessor a;
+        juce::MemoryBlock mb;
+        a.getStateInformation (mb);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+        xml->setAttribute ("stateVersion", 1);
+        if (auto* prm = xml->getChildByAttribute ("id", "fcut")) prm->setAttribute ("value", 321.0);
+        juce::MemoryBlock old;
+        juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        FlimmerProcessor b;
+        setup (b, fs, 512, 2);
+        b.setCurrentProgram (20);
+        b.setStateInformation (old.getData(), (int) old.getSize());
+        CHECK (b.getCurrentProgram() == 0 && std::abs (param (b, "fcut") - 321.f) > 1.f, "0.1 session opens preset 1");
+        FakeHead head;
+        auto x = play (b, head, { 60 }, 48000, 30000, 512);
+        CHECK (rms (x, 2400, 30000) > 0.003, "and it plays");
     }
 
     // ---- user presets: save, list, load back, delete
@@ -275,11 +297,11 @@ int main (int argc, char** argv)
             e->presetButton().onClick();
             auto& br = e->presetBrowser();
             CHECK (br.isVisible(), "the preset button opens the browser");
-            br.showGroup ("VOCAL");
-            CHECK (br.rowCount() >= 10, "VOCAL has its presets: " + juce::String (br.rowCount()));
+            br.showGroup ("VOICES");
+            CHECK (br.rowCount() >= 10, "VOICES has its presets: " + juce::String (br.rowCount()));
             int want = -1, k = 0;
             for (int i = 0; i < fl_preset_count(); ++i)
-                if (juce::String (fl_preset_group (i)) == "VOCAL" && k++ == 3) want = i;
+                if (juce::String (fl_preset_group (i)) == "VOICES" && k++ == 3) want = i;
             br.clickRow (3);
             CHECK (p.getCurrentProgram() == want, "a click on a row loads that preset");
             CHECK (! br.isVisible(), "the browser closes after the pick");
@@ -317,7 +339,8 @@ int main (int argc, char** argv)
                     os.setPosition (0); os.truncate();
                     png.writeImageToStream (img, os);
                 };
-                for (int preset : { 1, 56 })
+                auto firstOf = [] (const char* g) { for (int i = 0; i < fl_preset_count(); ++i) if (juce::String (fl_preset_group (i)) == g) return i; return 0; };
+                for (int preset : { 0, firstOf ("ROOMS") + 8 })
                 {
                     p.setCurrentProgram (preset);
                     setP (p, fl::id::macro (1), 0.4f);
@@ -333,14 +356,14 @@ int main (int argc, char** argv)
                     p.keyboardState.allNotesOff (1);
                 }
                 e->showPage (1);
-                p.setCurrentProgram (83);
+                p.setCurrentProgram (firstOf ("RHYTHM"));
                 shot ("flimmer-stutter.png");
                 e->showPage (2);
                 p.setCurrentProgram (3);
                 shot ("flimmer-fx.png");
                 e->showPage (0);
                 e->presetButton().onClick();
-                br.showGroup ("PADS");
+                br.showGroup ("REVERSE");
                 shot ("flimmer-browser.png");
                 br.setVisible (false);
             }

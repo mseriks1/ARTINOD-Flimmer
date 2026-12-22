@@ -1,21 +1,33 @@
-// flimmer.h - ARTINOD FLIMMER core: a creative FX synth (C++17, no JUCE, C API with prefix fl_).
+// flimmer.h - ARTINOD FLIMMER core: an FX synth where the effects play the notes (C++17, no JUCE, C API with prefix fl_).
 //
-// Signal flow (per note, up to FL_MAX_VOICES notes):
+// FLIMMER 0.2 turns the usual synth around: not tones with effects, but effects that make tones.
+// Every note "excites" two effects that are tuned to the note; what you hear is the effect ringing.
 //
-//   OSC 1 (wavetable, unison) ─┐
-//   OSC 2 (wavetable, unison) ─┼─ FILTER (LP/BP/HP/notch, drive) ─ AMP ENV ─ pan ─┐
-//   SUB + NOISE ───────────────┤                                                  │
-//   VOICE (grain sampler) ─────┘                                                  │
-//                                                                                 └─ sum ─ STUTTER ─ FX CHAIN ─ OUTPUT
+//                       ┌─ ENGINE A (tuned to the note: Room, String, Body, Shimmer, Cloud, Vowel, Comb) ─┐
+//   EXCITE (per note) ──┤                                                                                  ├─ REVERSE ─ FILTER ─ DRIVE ─ AMP ─┐
+//   burst, mallet,      └─ ENGINE B (another one; in parallel, or fed by A) ───────────────────────────────┘   (swell,  (per note)         │
+//   pluck, breath, bow,                                                                                           reverse echo                     │
+//   dust, wave, voice, grains                                                                                     per note)                        │
+//                                                                                    (up to 16 notes) ─ sum ─ STUTTER ─ SPACE (TAILCRAFT) ─ GLUE ─ OUT
 //
-// * OSC 1 / OSC 2: band-limited wavetables (each with 8 frames; POSITION morphs through them), up to 7 unison voices.
-// * VOICE: a sampler that plays a vocal (or any sound) as an instrument. In VOICE mode the formant-preserving pitch
-//   shifter from TONEFALL/STUTTER (PSOLA on pitch marks found with YIN) plays the sample at the note's pitch while the
-//   vowel keeps its character. In CLOUD mode it is a granular cloud (pitch by resampling, size, spray).
-// * STUTTER: the tempo-locked repeat engine from ARTINOD STUTTER (16-step pattern, ramps, a hold button).
-// * FX CHAIN: the whole TAILCRAFT core (4 slots: reverb, delay, pitch, filter, grain, reverse, tape, chorus, resonator, freeze).
-// * Modulation: 2 LFOs (Hz or tempo-synced), MOD ENV, velocity, key, mod wheel, aftertouch, per-note random,
-//   a 16-step sequencer and 4 macros, routed with 12 routes to synth and FX targets.
+// * EXCITE: what is fed into the effects. Short hits (Burst, Mallet, Pluck), held textures (Breath, Bow, Dust), a band-limited
+//   wavetable with unison (Wave, for body), the formant-preserving VOICE sampler (Voice: a built-in vowel or your own sample,
+//   PSOLA from TONEFALL/STUTTER) or a grain cloud of it (Grains). The exciter can also be heard dry (DRY).
+// * ENGINE A / B: each one is an effect tuned to the note (own octave/semitone/fine), with DECAY, TONE, SHAPE and WIDTH:
+//     Room    a diffuse reverb whose wash is tuned by a bank of harmonic resonators: a room that sings the note
+//     String  a plucked/bowed string (Karplus-Strong with loss filter and stiffness)
+//     Body    a modal body: string > bar > bell > glass/plate partials
+//     Shimmer a tuned string feeding a pitch-shifting delay loop: spirals up (or down) in octaves and fifths
+//     Cloud   a tuned resonance captured into a grain freeze cloud
+//     Vowel   a tuned comb through three formant filters (A > E > I > O > U)
+//     Comb    a bright, metallic tuned feedback comb (flanger-like when DECAY is low)
+// * REVERSE (per note): SWELL makes each note rise like reversed audio and cut at the beat, then (with HIT) strike forward;
+//   ECHO records each note for LENGTH and plays it back reversed (real reverse, at the note's own pitch or an octave up).
+// * Fullness: two engines per note, stereo width per engine, SUB, DRIVE (soft tape-like saturation), and GLUE on the sum
+//   (gentle compression, saturation, BODY low shelf, AIR high shelf, WIDTH).
+// * STUTTER: the tempo-locked repeat engine from ARTINOD STUTTER. SPACE: the TAILCRAFT FX chain (4 slots).
+// * Modulation: 2 LFOs, MOD ENV, velocity, key, mod wheel, aftertouch, per-note random, a 16-step sequencer and 4 macros,
+//   12 routes to engine, exciter, reverse and FX targets.
 // * No allocation in fl_process / fl_set_params / fl_set_transport / fl_note_*. Latency 0. Survives NaN/Inf.
 #pragma once
 #include "tailcraft.h"
@@ -24,37 +36,53 @@
 extern "C" {
 #endif
 
-#define FL_VERSION "0.1.0"
+#define FL_VERSION "0.2.0"
 #define FL_MAX_VOICES 16
-#define FL_OSCS 2
+#define FL_ENGINES 2
 #define FL_MACROS 4
 #define FL_LFOS 2
 #define FL_ROUTES 12
 #define FL_SEQ_STEPS 16
 #define FL_ST_STEPS 16
-#define FL_FRAMES 8          // frames per wavetable
+#define FL_FRAMES 8          // frames per wavetable (WAVE exciter)
 
-enum fl_wave {
-  FL_W_BASIC = 0,   // sine > triangle > saw > square
-  FL_W_PULSE,       // square > thin pulse
-  FL_W_SUPERSAW,    // saw > bright, hollow saw
-  FL_W_VOCAL,       // vowels A > E > I > O > U
-  FL_W_CHOIR,       // soft "ooh" > open "aah" (breathy formants)
-  FL_W_GLASS,       // sparse bright partials
-  FL_W_ORGAN,       // drawbar registrations
-  FL_W_FM,          // two-operator FM, index 0 > 6
-  FL_W_SYNC,        // hard-sync sweep (ratio 1 > 5)
-  FL_W_HOLLOW,      // odd harmonics, soft > reedy
-  FL_W_DIGITAL,     // stepped, bit-crushed shapes
-  FL_W_BELL,        // bell spectra (near-inharmonic partials folded into the table)
-  FL_W_COUNT
+enum fl_exciter {
+  FL_EX_BURST = 0,  // a noise burst (DECAY sets its length)
+  FL_EX_MALLET,     // a soft/hard strike (COLOR = hardness)
+  FL_EX_PLUCK,      // a bright, short pluck
+  FL_EX_BREATH,     // breathy, held noise
+  FL_EX_BOW,        // bowed friction at the note's rate (sustains strings and bodies)
+  FL_EX_DUST,       // sparse crackles (DENSITY)
+  FL_EX_WAVE,       // a band-limited wavetable at the note's pitch, with unison
+  FL_EX_VOICE,      // the formant-preserving VOICE sampler (built-in vowel or your sample) at the note's pitch
+  FL_EX_GRAINS,     // a grain cloud of the VOICE sound
+  FL_EX_COUNT
 };
 
-enum fl_filter_type { FL_F_LP12 = 0, FL_F_LP24, FL_F_BP, FL_F_HP, FL_F_NOTCH, FL_F_COUNT };
+enum fl_engine {
+  FL_E_OFF = 0,
+  FL_E_ROOM,
+  FL_E_STRING,
+  FL_E_BODY,
+  FL_E_SHIMMER,
+  FL_E_CLOUD,
+  FL_E_VOWEL,
+  FL_E_COMB,
+  FL_E_COUNT
+};
+
+enum fl_wave {
+  FL_W_BASIC = 0, FL_W_PULSE, FL_W_SUPERSAW, FL_W_VOCAL, FL_W_CHOIR, FL_W_GLASS, FL_W_ORGAN, FL_W_FM, FL_W_SYNC, FL_W_HOLLOW,
+  FL_W_DIGITAL, FL_W_BELL, FL_W_COUNT
+};
+
+enum fl_engine_route { FL_ER_PARALLEL = 0, FL_ER_SERIAL, FL_ER_COUNT };   // serial: B is fed by A (and the exciter, by B FEED)
+enum fl_filter_type { FL_F_LP12 = 0, FL_F_LP24, FL_F_BP, FL_F_HP, FL_F_COUNT };
 enum fl_play_mode { FL_PLAY_POLY = 0, FL_PLAY_MONO, FL_PLAY_LEGATO, FL_PLAY_COUNT };
-enum fl_grain_mode { FL_G_VOICE = 0, FL_G_CLOUD, FL_G_COUNT };
-// built-in sounds for VOICE (the last entry = the sample you loaded)
+// built-in sounds for VOICE / GRAINS (the last entry = the sample you loaded)
 enum fl_grain_source { FL_GS_AAH = 0, FL_GS_OOH, FL_GS_EEH, FL_GS_CHOIR, FL_GS_WHISPER, FL_GS_GLASS, FL_GS_USER, FL_GS_COUNT };
+// reverse echo: how it plays back
+enum fl_rev_pitch { FL_RP_SAME = 0, FL_RP_OCT_UP, FL_RP_OCT_DOWN, FL_RP_COUNT };
 
 enum fl_src {
   FL_SRC_NONE = 0, FL_SRC_LFO1, FL_SRC_LFO2, FL_SRC_MODENV, FL_SRC_VELOCITY, FL_SRC_KEY, FL_SRC_MODWHEEL, FL_SRC_AFTERTOUCH,
@@ -63,100 +91,115 @@ enum fl_src {
 
 enum fl_dst {
   FL_DST_NONE = 0,
-  FL_DST_O1_POS, FL_DST_O1_PITCH, FL_DST_O1_LEVEL, FL_DST_O2_POS, FL_DST_O2_PITCH, FL_DST_O2_LEVEL,
-  FL_DST_DETUNE, FL_DST_SUB, FL_DST_NOISE,
-  FL_DST_G_POS, FL_DST_G_FORMANT, FL_DST_G_SIZE, FL_DST_G_SPRAY, FL_DST_G_LEVEL,
-  FL_DST_CUTOFF, FL_DST_RESO, FL_DST_DRIVE, FL_DST_AMP, FL_DST_PAN, FL_DST_PITCH,
+  FL_DST_EX_COLOR, FL_DST_EX_LEVEL, FL_DST_EX_DRY, FL_DST_EX_SUSTAIN, FL_DST_EX_POS,
+  FL_DST_A_DECAY, FL_DST_A_TONE, FL_DST_A_SHAPE, FL_DST_A_LEVEL, FL_DST_A_PITCH,
+  FL_DST_B_DECAY, FL_DST_B_TONE, FL_DST_B_SHAPE, FL_DST_B_LEVEL, FL_DST_B_PITCH,
+  FL_DST_SWELL, FL_DST_ECHO,
+  FL_DST_CUTOFF, FL_DST_RESO, FL_DST_DRIVE, FL_DST_SUB, FL_DST_AMP, FL_DST_PAN, FL_DST_PITCH,
   FL_DST_LFO1_RATE, FL_DST_LFO2_RATE,
-  FL_DST_STUTTER_MIX, FL_DST_FX_MIX, FL_DST_FX_FEEDBACK, FL_DST_FX_WIDTH,
-  FL_DST_FX1_P1, FL_DST_FX1_P2, FL_DST_FX1_MIX,
-  FL_DST_FX2_P1, FL_DST_FX2_P2, FL_DST_FX2_MIX,
-  FL_DST_FX3_P1, FL_DST_FX3_P2, FL_DST_FX3_MIX,
-  FL_DST_FX4_P1, FL_DST_FX4_P2, FL_DST_FX4_MIX,
+  FL_DST_STUTTER_MIX, FL_DST_FX_MIX, FL_DST_FX_FEEDBACK,
+  FL_DST_FX1_P1, FL_DST_FX1_MIX, FL_DST_FX2_P1, FL_DST_FX2_MIX, FL_DST_FX3_P1, FL_DST_FX3_MIX, FL_DST_FX4_P1, FL_DST_FX4_MIX,
+  FL_DST_GLUE,
   FL_DST_COUNT
 };
 
-typedef struct fl_osc {
-  int on;
-  int wave;            // fl_wave
-  double pos;          // 0..1 (morph through the frames)
-  int octave;          // -3..3
-  double semi;         // -12..12
-  double fine;         // -100..100 cents
-  double level;        // 0..1
-  int unison;          // 1..7
-  double detune;       // 0..1 (-> 0..60 cents spread between the outer voices)
-  double spread;       // 0..1 stereo
-} fl_osc;
-
 typedef struct fl_adsr { double a_ms, d_ms, s, r_ms; } fl_adsr;
-
 typedef struct fl_route { int src; int dst; double amount; } fl_route;   // amount -1..1
 
+typedef struct fl_eng {
+  int type;            // fl_engine
+  int octave;          // -3..3
+  double semi;         // -24..24
+  double fine;         // -100..100 cents
+  double level;        // 0..1
+  double decay;        // 0..1 (ring time: about 0.05 s .. 30 s; at 1 nearly endless)
+  double tone;         // 0..1 dark > bright
+  double shape;        // 0..1 the engine's character (see the engine list above)
+  double width;        // 0..1 stereo (left/right copies detuned and spread)
+} fl_eng;
+
 typedef struct fl_params {
-  fl_osc osc[FL_OSCS];
-  double sub;          // 0..1 (sine one octave below OSC 1)
-  double noise;        // 0..1
-  // VOICE (grain sampler)
-  int g_on;
-  int g_source;        // fl_grain_source
-  int g_mode;          // fl_grain_mode
-  double g_level;      // 0..1
-  double g_pos;        // 0..1 where in the sample it starts
-  double g_speed;      // -1..2 how fast it moves through the sample (1 = original speed, 0 = frozen on POSITION)
-  double g_formant;    // 0..1 (1 = keeps the vowel, 0 = chipmunk/monster)
-  double g_shift;      // -12..12 semitones, moves the formants on their own
-  double g_size_ms;    // 20..400 (CLOUD)
-  double g_spray;      // 0..1 random position (and pitch in CLOUD)
-  int g_loop;          // 1 = loops through the sample, 0 = plays once
-  // FILTER
+  // EXCITE
+  int ex_type;         // fl_exciter
+  double ex_level;     // 0..1 how hard the engines are driven
+  double ex_color;     // 0..1 dark > bright (hardness for Mallet)
+  double ex_decay_ms;  // 1..2000 length of the hit (Burst, Mallet, Pluck), attack/fade of held exciters
+  double ex_sustain;   // 0..1 how much keeps exciting while the key is held (Breath, Bow, Dust, Wave, Voice, Grains: their level)
+  double ex_density;   // 0..1 Dust: crackles per second; Grains: grain density
+  double ex_dry;       // 0..1 the exciter heard directly
+  int ex_wave;         // fl_wave (Wave exciter)
+  double ex_wave_pos;  // 0..1
+  int ex_unison;       // 1..7 (Wave)
+  double ex_detune;    // 0..1 (Wave)
+  int ex_source;       // fl_grain_source (Voice, Grains)
+  double ex_pos;       // 0..1 where in the sample (Voice, Grains)
+  double ex_speed;     // -1..2 (Voice, Grains) 1 = as recorded, 0 = holds on one spot
+  double ex_formant;   // 0..1 (Voice) 1 = keeps the vowel
+  // ENGINES
+  fl_eng eng[FL_ENGINES];
+  int eng_route;       // fl_engine_route
+  double b_feed;       // 0..1 serial: how much of the exciter also reaches B directly
+  // REVERSE (per note)
+  double rv_swell;     // 0..1 how much the note rises like reversed audio
+  int rv_swell_div;    // TC_LFO_DIV_* swell length
+  int rv_hit;          // 1 = the note strikes forward when the swell ends
+  double rv_echo;      // 0..1 level of the reversed echo of each note
+  int rv_echo_div;     // TC_LFO_DIV_* how much of the note is recorded and reversed
+  int rv_pitch;        // fl_rev_pitch
+  double rv_dry;       // 0..1 the forward note next to the reversed echo
+  // TONE: filter, drive, sub
   int f_type;          // fl_filter_type
   double f_cutoff;     // 20..20000 Hz
   double f_reso;       // 0..1
-  double f_drive;      // 0..1
   double f_env;        // -1..1 (MOD ENV -> cutoff, +-6 octaves)
-  double f_key;        // 0..1 key tracking
-  double f_vel;        // 0..1 velocity -> cutoff (up to +3 octaves)
+  double f_key;        // 0..1
+  double drive;        // 0..1 soft saturation
+  double sub;          // 0..1 a sine one octave below the note
   fl_adsr amp, mod;
-  double vel_amp;      // 0..1 how much velocity sets the level
-  // VOICE handling
+  double vel_amp;      // 0..1
+  // PLAY
   int play_mode;       // fl_play_mode
   int voices;          // 1..FL_MAX_VOICES
   double glide_ms;     // 0..2000
-  int bend_range;      // 0..24 semitones
+  int bend_range;      // 0..24
   double spread_voices;// 0..1 notes alternate left/right
-  // LFOs, macros, sequencer, routes
-  int lfo_shape[FL_LFOS];   // TC_LFO_* shapes
+  // modulation
+  int lfo_shape[FL_LFOS];
   int lfo_sync[FL_LFOS];
-  double lfo_hz[FL_LFOS];   // 0.01..30
-  int lfo_div[FL_LFOS];     // TC_LFO_DIV_*
-  int lfo_retrig[FL_LFOS];  // 1 = restarts on every new note (mono) / per voice phase
+  double lfo_hz[FL_LFOS];
+  int lfo_div[FL_LFOS];
+  int lfo_retrig[FL_LFOS];
   double macro[FL_MACROS];
-  double seq_step[FL_SEQ_STEPS];  // -1..1
-  int seq_length;                 // 1..16
-  int seq_div;                    // TC_LFO_DIV_*
-  double seq_glide;               // 0..1
+  double seq_step[FL_SEQ_STEPS];
+  int seq_length;
+  int seq_div;
+  double seq_glide;
   fl_route route[FL_ROUTES];
   // STUTTER
-  int st_on;              // the pattern plays
-  int st_hold;            // the hold button: repeats while on
-  double st_mix;          // 0..1
-  int st_steps[FL_ST_STEPS];  // 0 = off, else 1 + ST_RATE_*
-  int st_rate_a, st_rate_b;   // ST_RATE_* start/end of each repeat ramp
-  int st_ramp;                // ST_RAMP_*
-  double st_pitch;            // -24..12 semitones at the end of the ramp
-  double st_gate;             // 0.05..1
-  int st_reverse;             // ST_REVERSE_*
-  int st_hold_rate;           // ST_RATE_* for the hold button
-  // FX chain (TAILCRAFT). Its own modulation, macros and duck are not used: FLIMMER's routes drive it.
+  int st_on;
+  int st_hold;
+  double st_mix;
+  int st_steps[FL_ST_STEPS];
+  int st_rate_a, st_rate_b;
+  int st_ramp;
+  double st_pitch;
+  double st_gate;
+  int st_reverse;
+  int st_hold_rate;
+  // SPACE (TAILCRAFT)
   tc_slot fx[TC_SLOTS];
   int fx_routing;
   double fx_mix, fx_feedback, fx_width, fx_lowcut, fx_highcut;
   int fx_freeze;
   int fx_on;
+  // GLUE (on the sum)
+  double glue;         // 0..1 compression + saturation
+  double body;         // -1..1 low shelf (about 140 Hz, +-6 dB)
+  double air;          // -1..1 high shelf (about 9 kHz, +-6 dB)
+  double width;        // 0..1 (0.5 = as is, 0 = mono, 1 = wide)
   // global
   double output_db;    // -24..12 (the user's level; presets keep it)
-  double volume_db;    // -24..12 (the preset's own level, set by each preset)
+  double volume_db;    // -24..18 (the preset's own level)
   double bpm;          // used without host tempo
 } fl_params;
 
@@ -168,13 +211,14 @@ typedef struct fl_state {
   int seq_pos;
   double seq;
   double peak_out;
-  double mod_dst[FL_DST_COUNT];     // how much the routes move each target right now (last played voice), for display
-  int st_step;                      // STUTTER pattern step (-1 = not running)
+  double mod_dst[FL_DST_COUNT];
+  int st_step;
   int st_active;
   double bpm;
-  int user_sample;                  // 1 = a sample is loaded
-  double user_root;                 // the detected pitch of the loaded sample (MIDI)
-  double g_play_pos;                // 0..1 where the last voice reads in the sample
+  int user_sample;
+  double user_root;
+  double ex_play_pos;               // 0..1 where the last voice reads in the sample
+  double glue_gr_db;                // GLUE gain reduction (for the meter)
 } fl_state;
 
 typedef struct fl_core fl_core;
@@ -185,36 +229,33 @@ void fl_reset(fl_core*);
 void fl_default_params(fl_params*);
 void fl_set_params(fl_core*, const fl_params*);
 void fl_set_transport(fl_core*, const fl_transport*);
-// MIDI (call between fl_process calls; split the block at events for sample accuracy)
 void fl_note_on(fl_core*, int note, int velocity);
 void fl_note_off(fl_core*, int note);
 void fl_all_notes_off(fl_core*);
-void fl_pitch_bend(fl_core*, double v);       // -1..1
-void fl_mod_wheel(fl_core*, double v);        // 0..1
-void fl_aftertouch(fl_core*, double v);       // 0..1
+void fl_pitch_bend(fl_core*, double v);
+void fl_mod_wheel(fl_core*, double v);
+void fl_aftertouch(fl_core*, double v);
 void fl_sustain(fl_core*, int on);
 void fl_process(fl_core*, float* const* out, int nframes);   // stereo out
-void fl_get_state(fl_core*, fl_state*);       // resets peak_out
+void fl_get_state(fl_core*, fl_state*);
 int fl_latency_samples(const fl_core*);
 
-// the sample for VOICE (message thread; the core copies it, analyses it and swaps it in safely). n <= 60 s.
 int fl_load_sample(fl_core*, const float* mono, long n, double sample_rate);
 void fl_clear_sample(fl_core*);
-// a copy of the loaded sample (as loaded, at its own rate) for saving with the session; returns its length
 long fl_get_sample(const fl_core*, float* dst, long maxn, double* sample_rate);
-// the built-in or loaded sample for drawing: min/max envelope with npts points. Returns 0 if there is none.
 int fl_sample_overview(const fl_core*, int source, float* mins, float* maxs, int npts);
-
-// one frame of a wavetable for drawing (pos 0..1 morphs through the frames), n points over one cycle
 void fl_wave_shape(int wave, double pos, float* out, int n);
 
-// names and display (shared by plugin, render tool and tests)
+const char* fl_exciter_name(int t);
+const char* fl_engine_name(int t);
+const char* fl_engine_shape_name(int t);     // what SHAPE does in this engine
 const char* fl_wave_name(int w);
 const char* fl_filter_name(int t);
 const char* fl_src_name(int s);
 const char* fl_dst_name(int d);
 const char* fl_grain_source_name(int s);
 const char* fl_play_mode_name(int m);
+const char* fl_rev_pitch_name(int p);
 
 #ifdef __cplusplus
 }

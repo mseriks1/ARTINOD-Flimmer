@@ -108,7 +108,10 @@ int main(int argc, char** argv) {
       fl_params p; fl_default_params(&p); fl_preset_params(i, &p);
       std::vector<int> notes = { n };
       if (p.play_mode == FL_PLAY_POLY) notes = { n, n + 4, n + 7 };
-      const auto r = render(c, i, notes, 2.0, 1.5, {}, 120.0, sr);
+      // hold long enough for a REVERSE swell to arrive
+      static const double beats[] = { 16, 8, 4, 2, 4.0 / 3.0, 1, 2.0 / 3.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125 };
+      const double swellS = p.rv_swell > 0 ? beats[std::max(0, std::min(11, p.rv_swell_div))] * 60.0 / 120.0 : 0.0;
+      const auto r = render(c, i, notes, std::max(2.0, swellS + 1.0), 1.5, {}, 120.0, sr);
       double pk = 0; for (size_t k = 0; k < r.L.size(); ++k) pk = std::max(pk, (double) std::max(std::abs(r.L[k]), std::abs(r.R[k])));
       std::printf("%d %.2f %.3f %s\n", i, loudness(r, sr), pk, fl_preset_name(i));
     }

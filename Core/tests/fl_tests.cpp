@@ -2,9 +2,11 @@
 #include "flimmer.h"
 #include "fl_presets.h"
 #include "stutter.h"
+#include "tailcraft.h"
 #include "tonefall.h"
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -13,7 +15,7 @@
 static int checks = 0, fails = 0;
 #define CHECK(c, ...) do { ++checks; if (! (c)) { ++fails; std::printf ("FAIL %s:%d  ", __FILE__, __LINE__); std::printf (__VA_ARGS__); std::printf ("\n"); } } while (0)
 
-static const double FS = 48000.0;
+static double FS = 48000.0;
 
 struct Out { std::vector<float> L, R; };
 
@@ -43,54 +45,32 @@ static double rms (const std::vector<float>& x, size_t a, size_t b)
     for (size_t i = a; i < b; ++i) s += (double) x[i] * x[i];
     return b > a ? std::sqrt (s / (double) (b - a)) : 0.0;
 }
+static double rmsT (const std::vector<float>& x, double a, double b) { return rms (x, (size_t) (a * FS), (size_t) (b * FS)); }
 static double db (double x) { return 20.0 * std::log10 (std::max (x, 1e-12)); }
 static bool finite (const Out& o) { for (size_t i = 0; i < o.L.size(); ++i) if (! std::isfinite (o.L[i]) || ! std::isfinite (o.R[i])) return false; return true; }
 static double peak (const Out& o) { double p = 0; for (size_t i = 0; i < o.L.size(); ++i) p = std::max (p, (double) std::max (std::abs (o.L[i]), std::abs (o.R[i]))); return p; }
-
-// frequency by counting rising zero crossings (with linear interpolation)
-static double zcFreq (const std::vector<float>& x, size_t a, size_t b)
+static double loudest (const Out& o, double win = 0.1)
 {
-    double first = -1, last = -1; int n = 0;
-    for (size_t i = a + 1; i < b; ++i)
-        if (x[i - 1] < 0.f && x[i] >= 0.f)
-        {
-            const double t = (double) (i - 1) + (double) -x[i - 1] / ((double) x[i] - x[i - 1]);
-            if (first < 0) first = t; else ++n;
-            last = t;
-        }
-    return n > 0 ? n * FS / (last - first) : 0.0;
+    const size_t w = (size_t) (win * FS); double best = 0;
+    for (size_t k = 0; k + w < o.L.size(); k += w / 2) best = std::max (best, std::sqrt (0.5 * (rms (o.L, k, k + w) * rms (o.L, k, k + w) + rms (o.R, k, k + w) * rms (o.R, k, k + w))));
+    return best;
 }
+static double cents (double hz, double ref) { return hz > 0 ? 1200.0 * std::log2 (hz / ref) : 9999.0; }
+static double pitchAt (const Out& o, double t) { std::vector<float> m (4096); for (int i = 0; i < 4096; ++i) m[(size_t) i] = 0.5f * (o.L[(size_t) (t * FS) + (size_t) i] + o.R[(size_t) (t * FS) + (size_t) i]); return tf_detect_pitch (m.data(), 4096, FS); }
 
-static double centroid (const std::vector<float>& x, size_t a, int n)
-{
-    // spectral centroid by a plain DFT on a few bins (enough for a comparison)
-    double num = 0, den = 0;
-    for (int k = 2; k < 400; ++k)
-    {
-        const double f = k * FS / n;
-        double re = 0, im = 0;
-        for (int i = 0; i < n; ++i)
-        {
-            const double w = 0.5 - 0.5 * std::cos (2 * M_PI * i / (n - 1));
-            const double ph = 2 * M_PI * k * i / n;
-            re += x[a + (size_t) i] * w * std::cos (ph); im -= x[a + (size_t) i] * w * std::sin (ph);
-        }
-        const double m = std::sqrt (re * re + im * im);
-        num += f * m; den += m;
-    }
-    return den > 0 ? num / den : 0.0;
-}
-
-static fl_params clean()
+// a plain patch: one exciter into engine A, nothing else
+static fl_params clean (int ex = FL_EX_BURST, int eng = FL_E_STRING)
 {
     fl_params p; fl_default_params (&p);
     p.fx_on = 0; p.st_on = 0;
     for (auto& r : p.route) r = { 0, 0, 0.0 };
-    p.f_cutoff = 20000; p.f_env = 0; p.f_key = 0; p.f_vel = 0; p.f_reso = 0; p.f_type = FL_F_LP12;
-    p.amp = { 2, 100, 1.0, 50 };
-    p.osc[0] = { 1, FL_W_BASIC, 0.0, 0, 0, 0, 0.8, 1, 0.0, 0.0 };
-    p.osc[1].on = 0;
-    p.spread_voices = 0;
+    p.f_cutoff = 20000; p.f_env = 0; p.f_key = 0; p.f_reso = 0; p.f_type = FL_F_LP12;
+    p.amp = { 1, 100, 1.0, 300 };
+    p.ex_type = ex; p.ex_level = 0.8; p.ex_color = 0.6; p.ex_decay_ms = 30; p.ex_sustain = 0.0; p.ex_dry = 0.0;
+    p.eng[0] = { eng, 0, 0.0, 0.0, 0.8, 0.6, 0.6, 0.0, 0.0 };
+    p.eng[1].type = FL_E_OFF;
+    p.rv_swell = 0; p.rv_echo = 0;
+    p.spread_voices = 0; p.width = 0.0; p.glue = 0.0;
     return p;
 }
 
@@ -98,125 +78,82 @@ int main()
 {
     fl_core* c = fl_create (FS, 512);
     CHECK (c != nullptr, "create");
-    if (! c) return 1;
 
-    // ---- the oscillator plays the right pitch (sine frame, note 69 = 440 Hz; octave and semitone offsets)
+    // ---- the wavetables are clean under every C++ library (libc++ once gave NaN from std::polar with a negative magnitude)
     {
-        fl_params p = clean();
-        auto o = run (c, p, { 69 }, 1.0, 0.1);
-        const double f = zcFreq (o.L, 4800, 43000);
-        CHECK (std::abs (f - 440.0) < 1.0, "osc A4 = %.2f Hz", f);
-        p.osc[0].octave = -1; p.osc[0].semi = 7;
-        o = run (c, p, { 69 }, 1.0, 0.1);
-        const double f2 = zcFreq (o.L, 4800, 43000);
-        CHECK (std::abs (f2 - 440.0 * std::pow (2.0, -5.0 / 12.0)) < 1.0, "osc -1 oct +7 st = %.2f Hz", f2);
-        CHECK (finite (o), "finite");
+        for (int w = 0; w < FL_W_COUNT; ++w)
+            for (double pos : { 0.0, 0.33, 0.66, 1.0 })
+            {
+                float f[256]; fl_wave_shape (w, pos, f, 256);
+                double e = 0; bool ok = true;
+                for (float x : f) { ok = ok && std::isfinite (x); e += x * x; }
+                CHECK (ok && e > 1.0, "wave %d pos %.2f has a shape (%.2f)", w, pos, e);
+            }
+        const std::complex<double> z (-0.5 * std::cos (1.0), -0.5 * std::sin (1.0));
+        CHECK (std::isfinite (z.real()) && std::isfinite (z.imag()), "complex from cos/sin");
     }
-    // ---- band-limiting: a saw at C8 stays below Nyquist (no strong energy that aliases low)
+    // ---- the tuned engines play the right pitch (note 57 = 220 Hz), and octave / semitone offsets move it
     {
-        fl_params p = clean();
-        p.osc[0].pos = 0.66;   // saw
-        auto o = run (c, p, { 108 }, 0.5, 0.05);
-        CHECK (finite (o) && peak (o) < 1.0, "high saw finite, peak %.3f", peak (o));
-    }
-    // ---- every wavetable, every frame: finite and audible
-    for (int w = 0; w < FL_W_COUNT; ++w)
-        for (double pos : { 0.0, 0.5, 1.0 })
+        for (int e : { FL_E_ROOM, FL_E_STRING, FL_E_BODY, FL_E_COMB, FL_E_VOWEL })
         {
-            fl_params p = clean();
-            p.osc[0].wave = w; p.osc[0].pos = pos; p.osc[0].unison = 5; p.osc[0].detune = 0.4;
-            auto o = run (c, p, { 48, 60, 67 }, 0.3, 0.1);
-            const double r = rms (o.L, 2000, 14000);
-            CHECK (finite (o) && r > 0.005 && peak (o) <= 1.0, "wave %s pos %.1f rms %.4f peak %.3f", fl_wave_name (w), pos, r, peak (o));
+            fl_params p = clean (FL_EX_BURST, e);
+            p.eng[0].shape = e == FL_E_VOWEL ? 0.0 : (e == FL_E_ROOM ? 0.7 : 0.0);
+            p.eng[0].decay = 0.7;
+            auto o = run (c, p, { 57 }, 1.0, 0.0);
+            const double ct = cents (pitchAt (o, 0.4), 220.0);
+            CHECK (std::abs (ct) < 15.0, "%s tuned: %+.1f cents", fl_engine_name (e), ct);
         }
-    // ---- release: after note off the voice ends
-    {
-        fl_params p = clean();
-        p.amp = { 2, 100, 0.8, 200 };
-        auto o = run (c, p, { 60, 64 }, 0.5, 1.0);
-        fl_state s; fl_get_state (c, &s);
-        CHECK (s.active_voices == 0, "voices free after release: %d", s.active_voices);
-        CHECK (rms (o.L, (size_t) (1.3 * FS), (size_t) (1.5 * FS)) < 1e-4, "silent after release");
+        fl_params p = clean (FL_EX_PLUCK, FL_E_STRING);
+        p.eng[0].octave = -1; p.eng[0].semi = 7;
+        auto o = run (c, p, { 69 }, 0.8, 0.0);
+        const double ct = cents (pitchAt (o, 0.3), 440.0 * std::pow (2.0, -5.0 / 12.0));
+        CHECK (std::abs (ct) < 15.0, "string -1 oct +7 st: %+.1f cents", ct);
     }
-    // ---- filter: LP 24 at 500 Hz takes the top off a saw
+    // ---- every exciter into every engine: finite, audible, no clipping, sensible width
     {
-        fl_params p = clean();
-        p.osc[0].pos = 0.66;
-        auto open = run (c, p, { 48 }, 0.5, 0.05);
-        p.f_type = FL_F_LP24; p.f_cutoff = 500;
-        auto closed = run (c, p, { 48 }, 0.5, 0.05);
-        const double c1 = centroid (open.L, 8000, 4096), c2 = centroid (closed.L, 8000, 4096);
-        CHECK (c2 < c1 * 0.6, "LP24 darker: centroid %.0f -> %.0f Hz", c1, c2);
+        int bad = 0;
+        for (int x = 0; x < FL_EX_COUNT; ++x)
+            for (int e = FL_E_ROOM; e < FL_E_COUNT; ++e)
+            {
+                fl_params p = clean (x, e);
+                p.ex_sustain = (x == FL_EX_BREATH || x == FL_EX_BOW || x == FL_EX_DUST || x == FL_EX_WAVE || x == FL_EX_VOICE || x == FL_EX_GRAINS) ? 0.8 : 0.0;
+                p.eng[0].width = 0.5; p.width = 0.55; p.glue = 0.3;
+                auto o = run (c, p, { 60 }, 0.6, 0.3);
+                const double l = db (loudest (o));
+                const bool ok = finite (o) && peak (o) <= 1.0 && l > -30.0 && l < -6.0;
+                if (! ok) ++bad;
+                CHECK (ok, "%s into %s: %.1f dB, peak %.2f", fl_exciter_name (x), fl_engine_name (e), l, peak (o));
+            }
+        std::printf ("%d exciter x engine pairs, %d outside the range\n", FL_EX_COUNT * (FL_E_COUNT - 1), bad);
     }
-    // ---- VOICE plays the note's pitch and keeps the vowel (formant 100 %), or shifts it (formant 0 %)
+    // ---- REVERSE swell: quiet at the start, full at the end of the swell (1/4 at 120 bpm = 0.5 s), then HIT strikes again
     {
-        fl_params p = clean();
-        p.osc[0].on = 0;
-        p.g_on = 1; p.g_source = FL_GS_AAH; p.g_mode = FL_G_VOICE; p.g_level = 0.9; p.g_pos = 0.4; p.g_speed = 0.0; p.g_formant = 1.0; p.g_spray = 0;
-        for (int note : { 57, 64, 69 })
-        {
-            auto o = run (c, p, { note }, 0.8, 0.05);
-            const double f = tf_detect_pitch (&o.L[19200], 4096, FS);
-            const double want = 440.0 * std::pow (2.0, (note - 69) / 12.0);
-            CHECK (std::abs (1200.0 * std::log2 (std::max (f, 1.0) / want)) < 30.0, "VOICE note %d: %.1f Hz (want %.1f)", note, f, want);
-        }
-        auto lo = run (c, p, { 57 }, 0.8, 0.05), hi = run (c, p, { 69 }, 0.8, 0.05);
-        const double cLo = centroid (lo.L, 19200, 4096), cHi = centroid (hi.L, 19200, 4096);
-        CHECK (cHi / cLo < 1.35, "formant kept an octave up: centroid %.0f -> %.0f Hz", cLo, cHi);
-        p.g_formant = 0.0;
-        auto lo0 = run (c, p, { 57 }, 0.8, 0.05), hi0 = run (c, p, { 69 }, 0.8, 0.05);
-        const double dLo = centroid (lo0.L, 19200, 4096), dHi = centroid (hi0.L, 19200, 4096);
-        CHECK (dHi / dLo > (cHi / cLo) * 1.25, "formant 0 moves the vowel up: %.0f -> %.0f Hz (kept: x%.2f)", dLo, dHi, cHi / cLo);
-        // CLOUD: grains, finite and audible
-        p.g_mode = FL_G_CLOUD; p.g_spray = 0.5; p.g_speed = 0.3;
-        auto cl = run (c, p, { 60, 67 }, 0.8, 0.3);
-        CHECK (finite (cl) && rms (cl.L, 9600, 38000) > 0.01, "cloud plays: rms %.4f", rms (cl.L, 9600, 38000));
+        fl_params p = clean (FL_EX_MALLET, FL_E_STRING);
+        p.rv_swell = 1.0; p.rv_swell_div = 5; p.rv_hit = 1;
+        auto o = run (c, p, { 60 }, 1.2, 0.0);
+        const double early = rmsT (o.L, 0.02, 0.12), late = rmsT (o.L, 0.4, 0.49), hit = rmsT (o.L, 0.505, 0.6);
+        CHECK (early < late * 0.15, "swell rises: start %.4f end %.4f", early, late);
+        CHECK (hit > late * 0.9, "HIT strikes at the end of the swell: %.4f vs %.4f", hit, late);
+        p.rv_swell = 0.0;
+        auto d = run (c, p, { 60 }, 1.2, 0.0);
+        CHECK (rmsT (d.L, 0.02, 0.12) > early * 5.0, "without swell the note starts loud");
     }
-    // ---- your own sample: the root is found, and the note plays in pitch
+    // ---- REVERSE echo: the note is recorded for 1/4 (0.5 s) and then played backwards, so the echo grows towards its end
     {
-        std::vector<float> s ((size_t) (44100 * 1.5));
-        double ph = 0;
-        for (size_t i = 0; i < s.size(); ++i)
-        {
-            ph += 196.0 / 44100.0;   // G3
-            double v = 0;
-            for (int h = 1; h <= 10; ++h) v += std::sin (2 * M_PI * ph * h) / (h * h) * (h == 3 ? 3.0 : 1.0);
-            s[i] = (float) (0.4 * v);
-        }
-        CHECK (fl_load_sample (c, s.data(), (long) s.size(), 44100.0) == 1, "load sample");
-        fl_params p = clean();
-        p.osc[0].on = 0;
-        p.g_on = 1; p.g_source = FL_GS_USER; p.g_level = 0.9; p.g_pos = 0.3; p.g_speed = 0.0; p.g_spray = 0;
-        auto o = run (c, p, { 67 }, 0.8, 0.05);
-        fl_state st; fl_get_state (c, &st);
-        CHECK (st.user_sample == 1 && std::abs (st.user_root - 55.0) < 0.3, "root found: %.2f (want 55 = G3)", st.user_root);
-        const double f = tf_detect_pitch (&o.L[19200], 4096, FS);
-        CHECK (std::abs (1200.0 * std::log2 (std::max (f, 1.0) / 392.0)) < 30.0, "user sample at G4: %.1f Hz", f);
-        CHECK (fl_get_sample (c, nullptr, 0, nullptr) == (long) s.size(), "sample kept for saving");
-        // loading again while playing is safe, clearing falls back to a built-in sound
-        for (int i = 0; i < 5; ++i) fl_load_sample (c, s.data(), (long) s.size(), 44100.0);
-        auto o2 = run (c, p, { 60 }, 0.3, 0.05);
-        fl_clear_sample (c);
-        auto o3 = run (c, p, { 60 }, 0.3, 0.05);
-        CHECK (finite (o2) && finite (o3) && rms (o3.L, 4800, 14000) > 0.01, "after clear it still plays (built-in)");
-    }
-    // ---- mono legato with glide: the pitch slides from the old note to the new one
-    {
-        fl_params p = clean();
-        p.play_mode = FL_PLAY_LEGATO; p.glide_ms = 300;
-        fl_set_params (c, &p); fl_reset (c);
-        std::vector<float> L ((size_t) FS), R ((size_t) FS);
-        fl_note_on (c, 57, 100);
-        float* d[2] = { L.data(), R.data() };
-        fl_process (c, d, 24000);
-        fl_note_on (c, 69, 100);
-        float* d2[2] = { &L[24000], &R[24000] };
-        fl_process (c, d2, 24000);
-        const double mid = zcFreq (L, 24000 + 1200, 24000 + 4000), end = zcFreq (L, 24000 + 19000, 48000);
-        fl_state s; fl_get_state (c, &s);
-        CHECK (s.active_voices == 1, "legato uses one voice: %d", s.active_voices);
-        CHECK (mid > 225 && mid < 430, "glide in progress: %.1f Hz", mid);
-        CHECK (std::abs (end - 440) < 3, "glide arrives: %.1f Hz", end);
+        fl_params p = clean (FL_EX_PLUCK, FL_E_STRING);
+        p.eng[0].decay = 0.35;
+        p.rv_echo = 1.0; p.rv_echo_div = 5; p.rv_pitch = FL_RP_SAME; p.rv_dry = 0.0;
+        auto o = run (c, p, { 60 }, 0.2, 1.3);
+        const double during = rmsT (o.L, 0.1, 0.45), echoStart = rmsT (o.L, 0.52, 0.62), echoEnd = rmsT (o.L, 0.88, 0.98);
+        CHECK (during < 0.002, "DRY 0 mutes the forward note while recording: %.4f", during);
+        CHECK (echoEnd > echoStart * 2.0 && echoEnd > 0.01, "the echo plays backwards: %.4f -> %.4f", echoStart, echoEnd);
+        CHECK (rmsT (o.L, 1.1, 1.4) < echoEnd * 0.1, "and ends");
+        const double ct = cents (pitchAt (o, 0.85), 261.63);
+        CHECK (std::abs (ct) < 20.0, "reversed echo keeps the pitch: %+.1f cents", ct);
+        p.rv_pitch = FL_RP_OCT_UP;
+        auto u = run (c, p, { 60 }, 0.2, 1.0);
+        const double cu = cents (pitchAt (u, 0.68), 523.25);
+        CHECK (std::abs (cu) < 25.0, "octave-up echo: %+.1f cents", cu);
     }
     // ---- voice limit and stealing
     {
@@ -231,55 +168,78 @@ int main()
         CHECK (s.active_voices == 4, "voice limit 4: %d", s.active_voices);
         fl_all_notes_off (c);
     }
+    // ---- mono legato with glide: the pitch slides from the old note to the new one
+    {
+        fl_params p = clean (FL_EX_BOW, FL_E_STRING);
+        p.ex_sustain = 0.9; p.eng[0].decay = 0.7;
+        p.play_mode = FL_PLAY_LEGATO; p.glide_ms = 300;
+        fl_set_params (c, &p); fl_reset (c);
+        Out o; o.L.assign ((size_t) FS, 0.f); o.R.assign ((size_t) FS, 0.f);
+        fl_note_on (c, 57, 100);
+        for (int k = 0; k < 24000; k += 256) { float* d[2] = { &o.L[(size_t) k], &o.R[(size_t) k] }; fl_process (c, d, 256); }
+        fl_note_on (c, 69, 100);
+        for (int k = 24064; k + 256 <= 48000; k += 256) { float* d[2] = { &o.L[(size_t) k], &o.R[(size_t) k] }; fl_process (c, d, 256); }
+        fl_state s; fl_get_state (c, &s);
+        CHECK (s.active_voices == 1, "legato uses one voice: %d", s.active_voices);
+        const double end = pitchAt (o, 0.9);
+        CHECK (std::abs (cents (end, 440.0)) < 20.0, "glide arrives: %.1f Hz", end);
+        fl_all_notes_off (c);
+    }
     // ---- sequencer on AMP follows the host position (1/16 steps at 120 bpm = 6000 samples)
     {
-        fl_params p = clean();
+        fl_params p = clean (FL_EX_BOW, FL_E_STRING);
+        p.ex_sustain = 0.9;
         p.amp = { 1, 50, 1.0, 20 };
         for (int i = 0; i < FL_SEQ_STEPS; ++i) p.seq_step[i] = (i & 1) ? -1.0 : 0.0;
         p.seq_length = 16; p.seq_div = 9; p.seq_glide = 0;
         p.route[0] = { FL_SRC_SEQ, FL_DST_AMP, 1.0 };
         auto o = run (c, p, { 60 }, 1.0, 0.0, 128);
-        const double on = rms (o.L, 12000 + 1000, 12000 + 5000), off = rms (o.L, 18000 + 1000, 18000 + 5000);
-        CHECK (on > 0.05 && off < on * 0.05, "sequencer gate: on %.4f off %.5f", on, off);
-    }
-    // ---- macros move their targets (preset 0: macro 1 = cutoff)
-    {
-        fl_params p; fl_default_params (&p);
-        fl_preset_params (0, &p);
-        auto a = run (c, p, { 48, 55, 60 }, 0.6, 0.05);
-        p.macro[0] = 1.0;
-        auto b = run (c, p, { 48, 55, 60 }, 0.6, 0.05);
-        CHECK (centroid (b.L, 20000, 4096) > centroid (a.L, 20000, 4096) * 1.2, "macro TONE opens the filter");
+        const double on = rms (o.L, 24000 + 1000, 24000 + 5000), off = rms (o.L, 30000 + 1000, 30000 + 5000);
+        CHECK (on > 0.01 && off < on * 0.1, "sequencer gate: on %.4f off %.5f", on, off);
     }
     // ---- STUTTER hold repeats the sound in time
     {
-        fl_params p = clean();
-        p.amp = { 1, 400, 0.0, 50 };   // a decaying pluck
+        fl_params p = clean (FL_EX_PLUCK, FL_E_STRING);
+        p.eng[0].decay = 0.3;
         p.st_hold = 1; p.st_hold_rate = ST_RATE_8; p.st_mix = 1.0;
         p.st_rate_a = p.st_rate_b = ST_RATE_8;
         auto o = run (c, p, { 60 }, 2.0, 0.0, 256);
-        // without STUTTER the pluck is gone after 1 s; with HOLD at 1/8 it keeps coming back
-        const double late = rms (o.L, (size_t) (1.2 * FS), (size_t) (1.8 * FS));
+        const double late = rmsT (o.L, 1.2, 1.8);
         p.st_hold = 0;
         auto d = run (c, p, { 60 }, 2.0, 0.0, 256);
-        const double lateDry = rms (d.L, (size_t) (1.2 * FS), (size_t) (1.8 * FS));
-        CHECK (late > lateDry * 10.0 && late > 0.003, "stutter hold repeats: %.4f vs dry %.5f", late, lateDry);
+        const double lateDry = rmsT (d.L, 1.2, 1.8);
+        CHECK (late > lateDry * 5.0 && late > 0.003, "stutter hold repeats: %.4f vs dry %.5f", late, lateDry);
     }
-    // ---- FX chain: the reverb tail rings after the note
+    // ---- SPACE: the reverb tail rings after the note
     {
-        fl_params p = clean();
+        fl_params p = clean (FL_EX_PLUCK, FL_E_STRING);
+        p.eng[0].decay = 0.3;
         p.fx_on = 1; p.fx_mix = 0.5;
         tc_default_slot (TC_T_REVERB, &p.fx[0]);
         p.fx[0].p[0] = tc_param_norm (TC_T_REVERB, 0, 4.0);
         p.fx[0].mix = 1.0;
         auto o = run (c, p, { 60 }, 0.3, 1.5);
-        CHECK (rms (o.L, (size_t) (0.8 * FS), (size_t) (1.2 * FS)) > 0.002, "reverb tail after the note");
+        p.fx_on = 0;
+        auto d = run (c, p, { 60 }, 0.3, 1.5);
+        CHECK (rmsT (o.L, 1.0, 1.4) > rmsT (d.L, 1.0, 1.4) * 4.0, "reverb tail after the note");
+    }
+    // ---- macros move their targets (preset 0: macro 1 = TONE)
+    {
+        fl_params p; fl_default_params (&p);
+        fl_preset_params (0, &p);
+        p.macro[0] = 0.0; p.f_cutoff = 3000;
+        auto a = run (c, p, { 48, 55, 60 }, 0.6, 0.05);
+        p.macro[0] = 1.0;
+        auto b = run (c, p, { 48, 55, 60 }, 0.6, 0.05);
+        // more high end: compare the level of the first difference (a crude high-pass)
+        auto hf = [] (const Out& o) { double s = 0; for (size_t i = 1; i < o.L.size(); ++i) { const double d = o.L[i] - o.L[i - 1]; s += d * d; } return s; };
+        CHECK (hf (b) > hf (a) * 1.3, "macro TONE opens the sound (%.3g vs %.3g)", hf (b), hf (a));
     }
     // ---- block size does not change the sound (much): 64 vs 1000 samples
     {
         fl_params p; fl_default_params (&p);
-        fl_preset_params (3, &p);
-        auto a = run (c, p, { 60, 64, 67 }, 0.5, 0.3, 64), b = run (c, p, { 60, 64, 67 }, 0.5, 0.3, 1000);
+        fl_preset_params (2, &p);
+        auto a = run (c, p, { 60, 64, 67 }, 0.8, 0.4, 64), b = run (c, p, { 60, 64, 67 }, 0.8, 0.4, 1000);
         const double ra = rms (a.L, 0, a.L.size()), rb = rms (b.L, 0, b.L.size());
         CHECK (std::abs (db (ra) - db (rb)) < 1.0, "block size: %.2f vs %.2f dB", db (ra), db (rb));
     }
@@ -287,34 +247,40 @@ int main()
     {
         fl_params p; fl_default_params (&p);
         fl_preset_params (1, &p);
-        p.f_cutoff = NAN; p.osc[0].pos = INFINITY; p.g_shift = NAN; p.fx_mix = NAN; p.amp.a_ms = NAN; p.lfo_hz[0] = INFINITY;
+        p.f_cutoff = NAN; p.ex_wave_pos = INFINITY; p.eng[0].decay = NAN; p.eng[1].tone = INFINITY; p.fx_mix = NAN;
+        p.amp.a_ms = NAN; p.lfo_hz[0] = INFINITY; p.rv_swell = NAN; p.rv_echo = INFINITY; p.glue = NAN; p.width = NAN;
         fl_pitch_bend (c, NAN); fl_mod_wheel (c, INFINITY);
         fl_note_on (c, 300, 100); fl_note_on (c, -5, 100); fl_note_off (c, 999);
         auto o = run (c, p, { 60, 72 }, 0.4, 0.2);
-        CHECK (finite (o), "NaN parameters stay finite");
+        CHECK (finite (o) && peak (o) <= 1.0, "NaN parameters stay finite");
         fl_pitch_bend (c, 0); fl_mod_wheel (c, 0);
     }
-    // ---- every factory preset: finite, audible, level in range, at 0 and 100 % macros
+    // ---- every factory preset sounds, at 0 and 100 % macros, with the transport playing and stopped
     {
         int bad = 0;
+        static const double beats[] = { 16, 8, 4, 2, 4.0 / 3.0, 1, 2.0 / 3.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125 };
         for (int i = 0; i < fl_preset_count(); ++i)
-            for (double m : { 0.0, 1.0 })
+            for (int k = 0; k < 3; ++k)
             {
+                const double m = k == 1 ? 1.0 : 0.0; const bool playing = k != 2;
                 fl_params p; fl_default_params (&p);
                 fl_preset_params (i, &p);
                 for (double& x : p.macro) x = m;
                 const int n = fl_preset_test_note (i);
                 std::vector<int> notes = { n };
                 if (p.play_mode == FL_PLAY_POLY) notes = { n, n + 4, n + 7 };
-                auto o = run (c, p, notes, 1.5, 1.0);
-                double loud = 0;
-                for (size_t k = 0; k + 4800 < o.L.size(); k += 2400) loud = std::max (loud, rms (o.L, k, k + 4800));
-                const bool ok = finite (o) && peak (o) <= 1.0 && db (loud) > -40.0 && db (loud) < -3.0;
-                if (! ok) { ++bad; std::printf ("  preset %d %s macros %.0f: loudest %.1f dB, peak %.3f\n", i, fl_preset_name (i), m, db (loud), peak (o)); }
+                const double swellS = p.rv_swell > 0 ? beats[std::max (0, std::min (11, p.rv_swell_div))] * 0.5 : 0.0;
+                auto o = run (c, p, notes, std::max (1.5, swellS + 0.6), 1.0, 256, 120.0, playing);
+                const double l = db (loudest (o, 0.3));
+                const bool ok = finite (o) && peak (o) <= 1.0 && l > -30.0 && l < -4.0;
+                if (! ok) { ++bad; std::printf ("  preset %d %s macros %.0f %s: loudest %.1f dB, peak %.3f\n", i, fl_preset_name (i), m, playing ? "playing" : "stopped", l, peak (o)); }
                 CHECK (ok, "preset %d (%s) macros %.0f", i, fl_preset_name (i), m);
             }
-        std::printf ("%d presets x 2 macro settings checked, %d outside the range\n", fl_preset_count(), bad);
+        std::printf ("%d presets x 3 settings checked, %d outside the range\n", fl_preset_count(), bad);
         CHECK (fl_preset_count() >= 100, "a large library: %d", fl_preset_count());
+        int reverse = 0;
+        for (int i = 0; i < fl_preset_count(); ++i) { fl_params p; fl_default_params (&p); fl_preset_params (i, &p); if (p.rv_swell > 0 || p.rv_echo > 0 || p.fx[0].type == TC_T_REVERSE) ++reverse; }
+        CHECK (reverse >= 30, "plenty of reverse: %d presets", reverse);
     }
     // ---- RANDOM: playable and repeatable
     for (unsigned seed = 1; seed <= 30; ++seed)
@@ -325,10 +291,22 @@ int main()
         fl_random_params (&q, seed);
         CHECK (std::memcmp (&p, &q, sizeof p) == 0, "random %u repeatable", seed);
         CHECK (p.output_db == -3.0, "random keeps OUTPUT");
-        auto o = run (c, p, { 57, 60, 64 }, 0.8, 0.5);
-        double loud = 0;
-        for (size_t k = 0; k + 4800 < o.L.size(); k += 2400) loud = std::max (loud, rms (o.L, k, k + 4800));
-        CHECK (finite (o) && db (loud) > -45.0 && peak (o) <= 1.0, "random %u: %.1f dB", seed, db (loud));
+        auto o = run (c, p, { 57, 60, 64 }, 1.2, 0.5);
+        const double l = db (loudest (o, 0.3));
+        CHECK (finite (o) && l > -40.0 && peak (o) <= 1.0, "random %u: %.1f dB", seed, l);
+    }
+    // ---- the sample: a loaded sound sings through VOICE, and clearing it falls back to the built-in voice
+    {
+        std::vector<float> s ((size_t) FS);
+        for (size_t i = 0; i < s.size(); ++i) s[i] = (float) (0.5 * std::sin (2 * M_PI * 196.0 * (double) i / FS) + 0.2 * std::sin (2 * M_PI * 392.0 * (double) i / FS));
+        CHECK (fl_load_sample (c, s.data(), (long) s.size(), FS) == 1, "load a sample");
+        fl_params p = clean (FL_EX_VOICE, FL_E_ROOM);
+        p.ex_source = FL_GS_USER; p.ex_sustain = 0.9; p.ex_dry = 0.5;
+        auto o = run (c, p, { 60 }, 0.8, 0.1);
+        CHECK (finite (o) && db (loudest (o)) > -30.0, "the sample plays: %.1f dB", db (loudest (o)));
+        fl_clear_sample (c);
+        auto o2 = run (c, p, { 60 }, 0.5, 0.1);
+        CHECK (finite (o2) && db (loudest (o2)) > -30.0, "after clear it still plays");
     }
     // ---- 44.1 and 96 kHz
     for (double fs2 : { 44100.0, 96000.0 })
@@ -341,7 +319,7 @@ int main()
         std::vector<float> L (256), R (256);
         float* d[2] = { L.data(), R.data() };
         bool ok = true; double e = 0;
-        for (int b = 0; b < 200; ++b) { fl_process (c2, d, 256); for (int i = 0; i < 256; ++i) { ok = ok && std::isfinite (L[i]); e += L[i] * L[i]; } }
+        for (int b = 0; b < 600; ++b) { fl_process (c2, d, 256); for (int i = 0; i < 256; ++i) { ok = ok && std::isfinite (L[i]) && std::abs (L[i]) <= 1.f; e += L[i] * L[i]; } }
         CHECK (ok && e > 0.01, "rate %.0f plays", fs2);
         fl_destroy (c2);
     }
