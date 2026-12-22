@@ -1,0 +1,70 @@
+name: Mac build and test
+
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: brew list ninja >/dev/null 2>&1 || brew install ninja
+
+      - name: Configure (Apple clang + libc++, arm64, JUCE 9.0.5 fetched by CMake)
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DFLIMMER_COPY_AFTER_BUILD=OFF -DFLIMMER_BUILD_TESTS=ON
+          -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+
+      - name: Build core tests and render tool
+        run: cmake --build build --target fl_tests fl_render --parallel
+
+      - name: Core test (every preset makes sound, on the Mac's own C++ library)
+        run: ./build/fl_tests
+
+      - name: Build AU, VST3 and the offline plugin test
+        run: cmake --build build --target Flimmer_AU Flimmer_VST3 FlimmerOfflineTest --parallel
+
+      - name: Offline plugin test (MIDI, presets through the plugin, browser, state, zoom)
+        run: |
+          t=$(find build -name FlimmerOfflineTest -type f -perm -u+x | head -n1)
+          mkdir -p shots
+          "$t" shots
+
+      - name: Install the AU and run auval
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          c=$(find build -name 'FLIMMER.component' -maxdepth 6 -type d | head -n1)
+          cp -R "$c" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 3
+          auval -a | grep -i flmr || true
+          auval -strict -v aumu FlMr Artn
+
+      - name: Render a few presets to WAV (to listen to)
+        run: |
+          mkdir -p renders
+          for p in 0 2 46 56 70 83 90; do ./build/fl_render renders/preset-$p.wav --preset $p --notes 48,55,60,64 --hold 3 --tail 3; done
+
+      - name: Collect
+        if: always()
+        run: |
+          mkdir -p out
+          find build -iname 'FLIMMER.vst3' -maxdepth 6 -exec cp -R {} out/ \; || true
+          find build -iname 'FLIMMER.component' -maxdepth 6 -exec cp -R {} out/ \; || true
+          cp -R shots renders out/ 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Flimmer-mac
+          path: out
+          retention-days: 7

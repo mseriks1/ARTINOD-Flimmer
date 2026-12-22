@@ -1,0 +1,1198 @@
+#include "PluginEditor.h"
+
+juce::Colour flc::fxColour (int t)
+{
+    static const juce::Colour c[TC_T_COUNT] = { juce::Colour (0xff5a5870), juce::Colour (0xff5fe3b0), juce::Colour (0xff4fb7f5),
+                                                juce::Colour (0xffa78bfa), juce::Colour (0xfff5a04f), juce::Colour (0xffef7bc0),
+                                                juce::Colour (0xfff0d264), juce::Colour (0xffd98b6a), juce::Colour (0xff6fa8ff),
+                                                juce::Colour (0xffc6e06a) };
+    return c[juce::jlimit (0, TC_T_COUNT - 1, t)];
+}
+
+// -------------------------------------------------------------- look and feel
+FlimmerLook::FlimmerLook()
+{
+    setColour (juce::Slider::textBoxTextColourId, flc::text);
+    setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+    setColour (juce::Label::textColourId, flc::text);
+    setColour (juce::ComboBox::backgroundColourId, flc::bg);
+    setColour (juce::ComboBox::textColourId, flc::text);
+    setColour (juce::ComboBox::outlineColourId, flc::line);
+    setColour (juce::ComboBox::arrowColourId, flc::dim);
+    setColour (juce::PopupMenu::backgroundColourId, flc::panel);
+    setColour (juce::PopupMenu::textColourId, flc::text);
+    setColour (juce::PopupMenu::headerTextColourId, flc::accent);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, flc::accent.darker (0.7f));
+    setColour (juce::TextButton::buttonColourId, flc::panel);
+    setColour (juce::TextButton::textColourOffId, flc::text);
+    setColour (juce::Slider::rotarySliderFillColourId, flc::accent);
+}
+
+void FlimmerLook::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float start, float end, juce::Slider& s)
+{
+    const auto area = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (5.f);
+    const float r = std::min (area.getWidth(), area.getHeight()) * 0.5f;
+    const auto c = area.getCentre();
+    const float angle = start + pos * (end - start);
+    const auto col = s.findColour (juce::Slider::rotarySliderFillColourId);
+    g.setColour (flc::panel.brighter (0.08f));
+    g.fillEllipse (c.x - r, c.y - r, r * 2, r * 2);
+    juce::Path track;
+    track.addCentredArc (c.x, c.y, r, r, 0.f, start, end, true);
+    g.setColour (flc::line);
+    g.strokePath (track, juce::PathStrokeType (3.f));
+    const bool bipolar = s.getMinimum() < 0.0 && std::abs (s.getMinimum() + s.getMaximum()) < 1e-6;
+    const float from = bipolar ? (start + end) * 0.5f : start;
+    juce::Path arc;
+    arc.addCentredArc (c.x, c.y, r, r, 0.f, std::min (from, angle), std::max (from, angle), true);
+    g.setColour (col);
+    g.strokePath (arc, juce::PathStrokeType (3.f));
+    if (s.getProperties().contains ("mod"))
+    {
+        const float m = (float) (double) s.getProperties()["mod"];
+        if (m > -1.f && std::abs (m - pos) > 0.004f)
+        {
+            const float ma = start + juce::jlimit (0.f, 1.f, m) * (end - start);
+            juce::Path mp;
+            mp.addCentredArc (c.x, c.y, r + 4.f, r + 4.f, 0.f, std::min (angle, ma), std::max (angle, ma), true);
+            g.setColour (flc::text.withAlpha (0.7f));
+            g.strokePath (mp, juce::PathStrokeType (2.f));
+            g.fillEllipse (c.x + (r + 4.f) * std::sin (ma) - 2.5f, c.y - (r + 4.f) * std::cos (ma) - 2.5f, 5.f, 5.f);
+        }
+    }
+    juce::Path p;
+    p.addRoundedRectangle (-1.5f, -r + 4.f, 3.f, r * 0.42f, 1.5f);
+    g.setColour (flc::text);
+    g.fillPath (p, juce::AffineTransform::rotation (angle).translated (c.x, c.y));
+}
+
+void FlimmerLook::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour& bg, bool over, bool down)
+{
+    auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+    auto c = bg.withMultipliedSaturation (b.hasKeyboardFocus (true) ? 1.3f : 0.9f).withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.5f);
+    if (down || over) c = c.contrasting (down ? 0.2f : 0.05f);
+    g.setColour (c);
+    g.fillRoundedRectangle (r, flc::corner);
+    g.setColour (b.findColour (juce::ComboBox::outlineColourId));
+    g.drawRoundedRectangle (r, flc::corner, 1.f);
+}
+
+void FlimmerLook::drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box)
+{
+    const juce::Rectangle<float> r (0.5f, 0.5f, (float) w - 1.f, (float) h - 1.f);
+    g.setColour (box.findColour (juce::ComboBox::backgroundColourId));
+    g.fillRoundedRectangle (r, flc::corner);
+    g.setColour (box.findColour (juce::ComboBox::outlineColourId));
+    g.drawRoundedRectangle (r, flc::corner, 1.f);
+    const juce::Rectangle<int> arrow (w - 30, 0, 20, h);
+    juce::Path p;
+    p.startNewSubPath ((float) arrow.getX() + 3.f, (float) arrow.getCentreY() - 2.f);
+    p.lineTo ((float) arrow.getCentreX(), (float) arrow.getCentreY() + 3.f);
+    p.lineTo ((float) arrow.getRight() - 3.f, (float) arrow.getCentreY() - 2.f);
+    g.setColour (box.findColour (juce::ComboBox::arrowColourId).withAlpha (box.isEnabled() ? 0.9f : 0.2f));
+    g.strokePath (p, juce::PathStrokeType (2.f));
+}
+
+void FlimmerLook::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool over, bool)
+{
+    const auto r = b.getLocalBounds().toFloat().reduced (1.f);
+    const bool on = b.getToggleState();
+    const auto col = b.findColour (juce::ToggleButton::tickColourId);
+    g.setColour (on ? col : (over ? flc::panel.brighter (0.1f) : flc::bg));
+    g.fillRoundedRectangle (r, flc::corner);
+    g.setColour (on ? col.brighter (0.3f) : flc::line);
+    g.drawRoundedRectangle (r, flc::corner, 1.f);
+    g.setColour (on ? juce::Colours::black : flc::text.withAlpha (0.85f));
+    g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+    g.drawText (b.getButtonText(), r, juce::Justification::centred);
+}
+
+void FlimmerLook::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float minPos, float maxPos,
+                                    juce::Slider::SliderStyle style, juce::Slider& s)
+{
+    if (style == juce::Slider::LinearBarVertical)
+    {
+        const auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (1.5f, 0.5f);
+        g.setColour (flc::bg);
+        g.fillRoundedRectangle (r, flc::corner);
+        const float mid = s.getMinimum() < 0.0 ? r.getCentreY() : r.getBottom();
+        const float py = juce::jlimit (r.getY(), r.getBottom(), pos);
+        const auto col = s.findColour (juce::Slider::rotarySliderFillColourId);
+        g.setColour (col.withAlpha (s.isEnabled() ? 0.85f : 0.25f));
+        g.fillRect (juce::Rectangle<float> (r.getX() + 2.f, std::min (mid, py), r.getWidth() - 4.f, std::max (1.5f, std::abs (py - mid))));
+        const bool active = s.getProperties().getWithDefault ("active", false);
+        g.setColour (active ? flc::text : flc::line);
+        g.drawRoundedRectangle (r, flc::corner, active ? 1.6f : 1.f);
+        g.setColour (flc::dim.withAlpha (0.5f));
+        g.drawHorizontalLine ((int) mid, r.getX(), r.getRight());
+        return;
+    }
+    if (style != juce::Slider::LinearBar) { LookAndFeel_V4::drawLinearSlider (g, x, y, w, h, pos, minPos, maxPos, style, s); return; }
+    const auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (0.5f, 2.f);
+    g.setColour (flc::bg);
+    g.fillRoundedRectangle (r, flc::corner);
+    const float mid = s.getMinimum() < 0.0 ? r.getCentreX() : r.getX();
+    const float px = juce::jlimit (r.getX(), r.getRight(), pos);
+    g.setColour (s.findColour (juce::Slider::rotarySliderFillColourId).withAlpha (0.75f));
+    g.fillRect (juce::Rectangle<float> (std::min (mid, px), r.getY() + 2.f, std::abs (px - mid), r.getHeight() - 4.f));
+    g.setColour (flc::line);
+    g.drawRoundedRectangle (r, flc::corner, 1.f);
+    if (s.getMinimum() < 0.0) { g.setColour (flc::dim.withAlpha (0.5f)); g.drawVerticalLine ((int) mid, r.getY(), r.getBottom()); }
+    g.setColour (flc::text.withAlpha (s.isEnabled() ? 0.9f : 0.4f));
+    g.setFont (juce::FontOptions (11.f, juce::Font::bold));
+    g.drawText (s.getProperties().getWithDefault ("prefix", "").toString() + s.getTextFromValue (s.getValue()), r.reduced (6.f, 0.f), juce::Justification::centred);
+}
+
+// -------------------------------------------------------------- small parts
+Knob::Knob()
+{
+    slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 80, 15);
+    slider.setColour (juce::Slider::textBoxTextColourId, flc::text);
+    slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    slider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+    name.setJustificationType (juce::Justification::centred);
+    name.setFont (juce::FontOptions (10.5f, juce::Font::bold).withKerningFactor (0.05f));
+    name.setColour (juce::Label::textColourId, flc::dim);
+    name.setInterceptsMouseClicks (false, false);
+    name.setMinimumHorizontalScale (0.7f);
+    addAndMakeVisible (slider);
+    addAndMakeVisible (name);
+}
+
+void Knob::attach (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& label, juce::Colour c)
+{
+    att = std::make_unique<SliderAtt> (s, id, slider);
+    if (auto* p = s.getParameter (id)) slider.setDoubleClickReturnValue (true, p->convertFrom0to1 (p->getDefaultValue()));
+    name.setText (label, juce::dontSendNotification);
+    setColour (c);
+}
+
+void Knob::resized()
+{
+    auto r = getLocalBounds();
+    name.setBounds (r.removeFromTop (13));
+    slider.setBounds (r);
+}
+
+void Knob::setColour (juce::Colour c) { slider.setColour (juce::Slider::rotarySliderFillColourId, c); }
+
+void Knob::setMod (double norm)
+{
+    const double old = slider.getProperties().getWithDefault ("mod", -2.0);
+    if (std::abs (old - norm) > 0.002) { slider.getProperties().set ("mod", norm); slider.repaint(); }
+}
+
+void Combo::attach (juce::AudioProcessorValueTreeState& s, const juce::String& id)
+{
+    if (auto* p = dynamic_cast<juce::AudioParameterChoice*> (s.getParameter (id)))
+    {
+        clear (juce::dontSendNotification);
+        addItemList (p->choices, 1);
+    }
+    att = std::make_unique<ComboAtt> (s, id, *this);
+}
+
+void Toggle::attach (juce::AudioProcessorValueTreeState& s, const juce::String& id, juce::Colour c)
+{
+    setColour (juce::ToggleButton::tickColourId, c);
+    att = std::make_unique<ButtonAtt> (s, id, *this);
+}
+
+void Section::paint (juce::Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (flc::panel);
+    g.fillRoundedRectangle (r, flc::corner);
+    g.setColour (edge);
+    g.drawRoundedRectangle (r, flc::corner, 1.1f);
+    if (title.isNotEmpty())
+    {
+        g.setColour (flc::dim);
+        g.setFont (juce::FontOptions (11.5f, juce::Font::bold).withKerningFactor (0.08f));
+        g.drawText (title, 10, 5, getWidth() - 20, 14, juce::Justification::centredLeft);
+    }
+}
+
+static double normOf (FlimmerProcessor& p, const juce::String& id)
+{
+    if (auto* prm = p.apvts.getParameter (id)) return prm->getValue();
+    return 0.0;
+}
+
+// -------------------------------------------------------------- OSC
+OscPanel::OscPanel (FlimmerProcessor& p, int o) : Section ("OSC " + juce::String (o + 1), o == 0 ? flc::accent.withAlpha (0.5f) : flc::cyan.withAlpha (0.5f)), proc (p), osc (o)
+{
+    const auto col = o == 0 ? flc::accent : flc::cyan;
+    on.attach (proc.apvts, fl::id::osc (o, "on"), col);
+    wave.attach (proc.apvts, fl::id::osc (o, "wave"));
+    wave.setTooltip ("Wavetable. POSITION morphs through its 8 frames.");
+    addAndMakeVisible (on);
+    addAndMakeVisible (wave);
+    const char* ids[8] = { "pos", "oct", "semi", "fine", "lvl", "uni", "det", "spr" };
+    const char* names[8] = { "POSITION", "OCTAVE", "SEMI", "FINE", "LEVEL", "UNISON", "DETUNE", "STEREO" };
+    for (int i = 0; i < 8; ++i)
+    {
+        k[i].attach (proc.apvts, fl::id::osc (o, ids[i]), names[i], col);
+        addAndMakeVisible (k[i]);
+    }
+    k[5].slider.setTooltip ("Unison: up to 7 copies of the oscillator, spread by DETUNE and STEREO");
+}
+
+void OscPanel::resized()
+{
+    on.setBounds (getWidth() - 56, 5, 46, 20);
+    wave.setBounds (70, 4, getWidth() - 134, 22);
+    scope = { 10, 32, getWidth() - 20, 50 };
+    const int cw = (getWidth() - 12) / 4;
+    for (int i = 0; i < 8; ++i) k[i].setBounds (6 + (i % 4) * cw, 86 + (i / 4) * 74, cw, 72);
+}
+
+void OscPanel::paint (juce::Graphics& g)
+{
+    Section::paint (g);
+    const auto r = scope.toFloat();
+    g.setColour (flc::bg);
+    g.fillRoundedRectangle (r, flc::corner);
+    g.setColour (flc::line.withAlpha (0.6f));
+    g.drawHorizontalLine ((int) r.getCentreY(), r.getX() + 4, r.getRight() - 4);
+    juce::Path p;
+    for (int i = 0; i < 128; ++i)
+    {
+        const float x = r.getX() + 4.f + (r.getWidth() - 8.f) * i / 127.f;
+        const float y = r.getCentreY() - shape[i] * (r.getHeight() * 0.42f);
+        if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+    }
+    g.setColour ((osc == 0 ? flc::accent : flc::cyan).withAlpha (on.getToggleState() ? 1.f : 0.3f));
+    g.strokePath (p, juce::PathStrokeType (1.6f));
+}
+
+void OscPanel::refresh (const fl_state& st)
+{
+    const int w = wave.getSelectedItemIndex();
+    double pos = proc.apvts.getRawParameterValue (fl::id::osc (osc, "pos"))->load();
+    const double m = st.mod_dst[osc == 0 ? FL_DST_O1_POS : FL_DST_O2_POS];
+    if (st.active_voices > 0) pos = juce::jlimit (0.0, 1.0, pos + m);
+    k[0].setMod (st.active_voices > 0 && std::abs (m) > 1e-4 ? pos : -2.0);
+    k[4].setMod (st.active_voices > 0 && std::abs (st.mod_dst[osc == 0 ? FL_DST_O1_LEVEL : FL_DST_O2_LEVEL]) > 1e-4
+                     ? juce::jlimit (0.0, 1.0, normOf (proc, fl::id::osc (osc, "lvl")) + st.mod_dst[osc == 0 ? FL_DST_O1_LEVEL : FL_DST_O2_LEVEL]) : -2.0);
+    if (w != shownWave || std::abs ((float) pos - shownPos) > 0.003f)
+    {
+        shownWave = w; shownPos = (float) pos;
+        fl_wave_shape (juce::jmax (0, w), pos, shape, 128);
+        repaint (scope);
+    }
+}
+
+// -------------------------------------------------------------- VOICE
+VoicePanel::VoicePanel (FlimmerProcessor& p) : Section ("VOICE", flc::green.withAlpha (0.5f)), proc (p)
+{
+    on.attach (proc.apvts, "gon", flc::green);
+    loop.attach (proc.apvts, "gloop", flc::green);
+    source.attach (proc.apvts, "gsrc");
+    mode.attach (proc.apvts, "gmode");
+    source.setTooltip ("What VOICE plays: a built-in sung vowel, or your own sample (LOAD, or drag a file onto the waveform)");
+    mode.setTooltip ("Voice: the formant-preserving pitch shifter (a vowel stays a vowel on every note). Cloud: a granular cloud.");
+    load.setTooltip ("Load a sound (wav, aiff, flac, ...). A sung vowel or a word works best. It is saved with the song.");
+    load.onClick = [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Load a sound for VOICE", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3;*.m4a");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (f.existsAsFile() && ! proc.loadSampleFile (f)) info.setText ("Could not read " + f.getFileName(), juce::dontSendNotification);
+        });
+    };
+    clear.setTooltip ("Forget your sample (VOICE goes back to a built-in sound)");
+    clear.onClick = [this] { proc.clearSample(); if (source.getSelectedItemIndex() == FL_GS_USER) source.setSelectedItemIndex (FL_GS_AAH); };
+    for (juce::Component* c : { (juce::Component*) &on, (juce::Component*) &loop, (juce::Component*) &source, (juce::Component*) &mode,
+                                (juce::Component*) &load, (juce::Component*) &clear, (juce::Component*) &info })
+        addAndMakeVisible (c);
+    const char* ids[7] = { "glvl", "gpos", "gspeed", "gform", "gshift", "gsize", "gspray" };
+    const char* names[7] = { "LEVEL", "POSITION", "SPEED", "FORMANT", "SHIFT", "SIZE", "SPRAY" };
+    for (int i = 0; i < 7; ++i)
+    {
+        k[i].attach (proc.apvts, ids[i], names[i], flc::green);
+        addAndMakeVisible (k[i]);
+    }
+    k[2].slider.setTooltip ("How fast it moves through the sound (1x = as recorded, 0 = holds on POSITION, minus = backwards)");
+    k[3].slider.setTooltip ("100 % = the vowel keeps its character on every note. 0 % = chipmunk up, monster down");
+    k[4].slider.setTooltip ("Moves the vowel character up or down on its own (child / giant)");
+    k[5].slider.setTooltip ("Grain size in Cloud mode");
+    info.setFont (juce::FontOptions (11.f));
+    info.setColour (juce::Label::textColourId, flc::dim);
+}
+
+void VoicePanel::resized()
+{
+    on.setBounds (getWidth() - 56, 5, 46, 20);
+    source.setBounds (70, 4, 150, 22);
+    mode.setBounds (226, 4, 104, 22);
+    load.setBounds (336, 4, 50, 22);
+    clear.setBounds (390, 4, 22, 22);
+    wave = { 10, 32, getWidth() - 20, 74 };
+    info.setBounds (10, 108, getWidth() - 80, 16);
+    loop.setBounds (getWidth() - 62, 108, 52, 18);
+    const int cw = (getWidth() - 12) / 7;
+    for (int i = 0; i < 7; ++i) k[i].setBounds (6 + i * cw, 130, cw, 98);
+}
+
+void VoicePanel::paint (juce::Graphics& g)
+{
+    Section::paint (g);
+    const auto r = wave.toFloat();
+    g.setColour (flc::bg);
+    g.fillRoundedRectangle (r, flc::corner);
+    const int n = (int) mins.size();
+    if (n > 0)
+    {
+        g.setColour (flc::green.withAlpha (on.getToggleState() ? 0.7f : 0.25f));
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = r.getX() + 2.f + (r.getWidth() - 4.f) * i / (float) n;
+            g.drawVerticalLine ((int) x, r.getCentreY() - maxs[(size_t) i] * r.getHeight() * 0.48f, r.getCentreY() - mins[(size_t) i] * r.getHeight() * 0.48f + 1.f);
+        }
+    }
+    else
+    {
+        g.setColour (flc::dim);
+        g.setFont (juce::FontOptions (12.f));
+        g.drawText ("Drop a sound here (or press LOAD)", r, juce::Justification::centred);
+    }
+    // where it starts (POSITION) and where the last note reads now
+    g.setColour (flc::text.withAlpha (0.5f));
+    g.drawVerticalLine ((int) (r.getX() + posParam * r.getWidth()), r.getY(), r.getBottom());
+    g.setColour (flc::text);
+    g.fillRect (juce::Rectangle<float> (r.getX() + (float) playPos * r.getWidth() - 1.f, r.getY(), 2.f, r.getHeight()));
+}
+
+void VoicePanel::refresh (const fl_state& st)
+{
+    const int src = source.getSelectedItemIndex();
+    if (src != shownSource || proc.sampleSerial() != shownSerial)
+    {
+        shownSource = src; shownSerial = proc.sampleSerial();
+        if (! proc.sampleOverview (src, mins, maxs, 400)) { mins.clear(); maxs.clear(); }
+        if (src == FL_GS_USER)
+            info.setText (st.user_sample ? "Your sample: " + proc.sampleName() + "   (it sings in its own key at " + juce::MidiMessage::getMidiNoteName (juce::roundToInt (st.user_root), true, true, 3) + ")"
+                                         : "No sample loaded yet: press LOAD or drop a file (a sung vowel works best)", juce::dontSendNotification);
+        else info.setText ("Built-in sung sound. Play chords: every note keeps the vowel.", juce::dontSendNotification);
+        repaint();
+    }
+    const double pp = proc.apvts.getRawParameterValue ("gpos")->load();
+    if (std::abs (st.g_play_pos - playPos) > 0.001 || std::abs (pp - posParam) > 0.001) { playPos = st.g_play_pos; posParam = pp; repaint (wave); }
+}
+
+bool VoicePanel::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (auto& f : files)
+        for (auto* e : { ".wav", ".aif", ".aiff", ".flac", ".ogg", ".mp3", ".m4a" })
+            if (f.endsWithIgnoreCase (e)) return true;
+    return false;
+}
+
+void VoicePanel::filesDropped (const juce::StringArray& files, int, int)
+{
+    if (files.isEmpty()) return;
+    const juce::File f (files[0]);
+    if (! proc.loadSampleFile (f)) info.setText ("Could not read " + f.getFileName(), juce::dontSendNotification);
+}
+
+// -------------------------------------------------------------- sequencer
+SeqPanel::SeqPanel (FlimmerProcessor& p) : Section ("STEP SEQUENCER  (a source in the matrix: Sequencer)", flc::amber.withAlpha (0.4f)), proc (p)
+{
+    for (int i = 0; i < FL_SEQ_STEPS; ++i)
+    {
+        auto& s = steps[i];
+        s.setSliderStyle (juce::Slider::LinearBarVertical);
+        s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        s.setColour (juce::Slider::rotarySliderFillColourId, flc::amber);
+        stepAtt[i] = std::make_unique<SliderAtt> (proc.apvts, fl::id::seqStep (i), s);
+        s.setDoubleClickReturnValue (true, 0.0);
+        s.setVelocityBasedMode (false);
+        s.setTooltip ("Step " + juce::String (i + 1) + ": drag up or down (double-click = 0)");
+        addAndMakeVisible (s);
+    }
+    length.attach (proc.apvts, "seqlen");
+    rate.attach (proc.apvts, "seqdiv");
+    glide.attach (proc.apvts, "seqglide", "GLIDE", flc::amber);
+    lengthLabel.setText ("STEPS", juce::dontSendNotification);
+    rateLabel.setText ("STEP LENGTH", juce::dontSendNotification);
+    for (auto* l : { &lengthLabel, &rateLabel })
+    {
+        l->setFont (juce::FontOptions (10.f, juce::Font::bold));
+        l->setColour (juce::Label::textColourId, flc::dim);
+        addAndMakeVisible (l);
+    }
+    addAndMakeVisible (length);
+    addAndMakeVisible (rate);
+    addAndMakeVisible (glide);
+}
+
+void SeqPanel::resized()
+{
+    const int sw = (getWidth() - 20) / FL_SEQ_STEPS;
+    for (int i = 0; i < FL_SEQ_STEPS; ++i) steps[i].setBounds (10 + i * sw, 24, sw - 3, getHeight() - 90);
+    const int y = getHeight() - 60;
+    lengthLabel.setBounds (10, y, 80, 14);
+    length.setBounds (10, y + 16, 80, 24);
+    rateLabel.setBounds (100, y, 110, 14);
+    rate.setBounds (100, y + 16, 110, 24);
+    glide.setBounds (230, y - 6, 70, 64);
+}
+
+void SeqPanel::refresh (const fl_state& st)
+{
+    const int l = length.getSelectedItemIndex() + 1;
+    if (st.seq_pos != pos || l != len)
+    {
+        pos = st.seq_pos; len = l;
+        for (int i = 0; i < FL_SEQ_STEPS; ++i)
+        {
+            steps[i].getProperties().set ("active", i == pos);
+            steps[i].setEnabled (i < len);
+            steps[i].repaint();
+        }
+    }
+}
+
+// -------------------------------------------------------------- MODULATION page
+ModPage::ModPage (FlimmerProcessor& p) : proc (p), seq (p)
+{
+    for (int i = 0; i < FL_LFOS; ++i)
+    {
+        auto& u = lfo[i];
+        u.box.title = "LFO " + juce::String (i + 1);
+        addAndMakeVisible (u.box);
+        u.shape.attach (proc.apvts, fl::id::lfo (i, "shape"));
+        u.div.attach (proc.apvts, fl::id::lfo (i, "div"));
+        u.sync.attach (proc.apvts, fl::id::lfo (i, "sync"), flc::violet);
+        u.retrig.attach (proc.apvts, fl::id::lfo (i, "retrig"), flc::violet);
+        u.retrig.setTooltip ("PER NOTE: every note gets its own LFO that starts when you play it");
+        u.hz.attach (proc.apvts, fl::id::lfo (i, "hz"), "RATE", flc::violet);
+        for (juce::Component* c : { (juce::Component*) &u.shape, (juce::Component*) &u.div, (juce::Component*) &u.sync,
+                                    (juce::Component*) &u.retrig, (juce::Component*) &u.hz })
+            u.box.addAndMakeVisible (c);
+    }
+    addAndMakeVisible (seq);
+    addAndMakeVisible (matrix);
+    for (int r = 0; r < FL_ROUTES; ++r)
+    {
+        auto& u = route[r];
+        u.src.attach (proc.apvts, fl::id::routeSrc (r));
+        u.dst.attach (proc.apvts, fl::id::routeDst (r));
+        u.amt.setColour (juce::Slider::rotarySliderFillColourId, flc::violet);
+        u.amtAtt = std::make_unique<SliderAtt> (proc.apvts, fl::id::routeAmt (r), u.amt);
+        u.amt.setDoubleClickReturnValue (true, 0.0);
+        u.amt.setTooltip ("How much the source moves the target (double-click = 0)");
+        matrix.addAndMakeVisible (u.src);
+        matrix.addAndMakeVisible (u.dst);
+        matrix.addAndMakeVisible (u.amt);
+    }
+}
+
+void ModPage::resized()
+{
+    for (int i = 0; i < FL_LFOS; ++i)
+    {
+        auto& u = lfo[i];
+        u.box.setBounds (i * 290, 0, 280, 170);
+        u.shape.setBounds (10, 26, 120, 22);
+        u.sync.setBounds (136, 26, 56, 22);
+        u.retrig.setBounds (196, 26, 74, 22);
+        u.div.setBounds (10, 70, 120, 24);
+        u.hz.setBounds (20, 56, 100, 90);
+    }
+    seq.setBounds (0, 180, 570, getHeight() - 180);
+    matrix.setBounds (580, 0, getWidth() - 580, getHeight());
+    for (int r = 0; r < FL_ROUTES; ++r)
+    {
+        const int y = 26 + r * 27;
+        route[r].src.setBounds (10, y, 112, 23);
+        route[r].dst.setBounds (128, y, 196, 23);
+        route[r].amt.setBounds (332, y, matrix.getWidth() - 342, 23);
+    }
+}
+
+void ModPage::paint (juce::Graphics&) {}
+
+void ModPage::refresh (const fl_state& st)
+{
+    for (int i = 0; i < FL_LFOS; ++i)
+    {
+        const bool sync = lfo[i].sync.getToggleState();
+        lfo[i].div.setVisible (sync);
+        lfo[i].hz.setVisible (! sync);
+    }
+    for (auto& u : route) u.amt.setAlpha (u.src.getSelectedItemIndex() > 0 && u.dst.getSelectedItemIndex() > 0 ? 1.f : 0.4f);
+    seq.refresh (st);
+}
+
+// -------------------------------------------------------------- STUTTER page
+StepCell::StepCell (juce::AudioProcessorValueTreeState& s, const juce::String& id)
+{
+    names = fl::stRateNames (true);
+    if (auto* prm = s.getParameter (id))
+        att = std::make_unique<juce::ParameterAttachment> (*prm, [this] (float v) { value = juce::roundToInt (v); repaint(); }, nullptr);
+    if (att) att->sendInitialUpdate();
+}
+
+void StepCell::paint (juce::Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat().reduced (1.f);
+    const bool on = value > 0;
+    g.setColour (on ? flc::amber.withAlpha (active ? 0.95f : 0.55f) : (active ? flc::panel.brighter (0.25f) : flc::bg));
+    g.fillRoundedRectangle (r, flc::corner);
+    g.setColour (active ? flc::text : flc::line);
+    g.drawRoundedRectangle (r, flc::corner, active ? 1.6f : 1.f);
+    g.setColour (on ? juce::Colours::black : flc::dim);
+    g.setFont (juce::FontOptions (12.f, juce::Font::bold));
+    g.drawText (on ? names[value] : juce::String ("-"), r, juce::Justification::centred);
+}
+
+void StepCell::mouseDown (const juce::MouseEvent&)
+{
+    juce::PopupMenu m;
+    for (int i = 0; i < names.size(); ++i) m.addItem (i + 1, i == 0 ? juce::String ("- (no repeat)") : names[i], true, i == value);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this] (int r)
+    {
+        if (r > 0 && att) att->setValueAsCompleteGesture ((float) (r - 1));
+    });
+}
+
+StutterPage::StutterPage (FlimmerProcessor& p) : proc (p)
+{
+    for (auto* s : { &main, &gesture, &pattern }) addAndMakeVisible (s);
+    on.attach (proc.apvts, "ston", flc::amber);
+    on.setTooltip ("The pattern below plays (in time with the song while Logic plays)");
+    hold.attach (proc.apvts, fl::id::sthold, flc::accent);
+    hold.setTooltip ("HOLD: repeats what is playing at HOLD RATE while on (automate it, or click it while you play). The ramp below runs over RAMP.");
+    mix.attach (proc.apvts, "stmix", "MIX", flc::amber);
+    pitch.attach (proc.apvts, "stpitch", "PITCH", flc::amber);
+    gate.attach (proc.apvts, "stgate", "GATE", flc::amber);
+    holdRate.attach (proc.apvts, "stholdrate");
+    rateA.attach (proc.apvts, "stra");
+    rateB.attach (proc.apvts, "strb");
+    ramp.attach (proc.apvts, "stramp");
+    reverse.attach (proc.apvts, "strev");
+    main.addAndMakeVisible (on);
+    main.addAndMakeVisible (hold);
+    main.addAndMakeVisible (mix);
+    main.addAndMakeVisible (holdRate);
+    for (juce::Component* c : { (juce::Component*) &rateA, (juce::Component*) &rateB, (juce::Component*) &ramp, (juce::Component*) &reverse,
+                                (juce::Component*) &pitch, (juce::Component*) &gate })
+        gesture.addAndMakeVisible (c);
+    const char* t[6] = { "HOLD RATE", "RATE AT START", "RATE AT END", "RAMP", "REVERSE", "" };
+    for (int i = 0; i < 6; ++i)
+    {
+        labels[i].setText (t[i], juce::dontSendNotification);
+        labels[i].setFont (juce::FontOptions (10.f, juce::Font::bold));
+        labels[i].setColour (juce::Label::textColourId, flc::dim);
+        (i == 0 ? main : gesture).addAndMakeVisible (labels[i]);
+    }
+    for (int i = 0; i < FL_ST_STEPS; ++i)
+    {
+        steps[i] = std::make_unique<StepCell> (proc.apvts, fl::id::stStep (i));
+        pattern.addAndMakeVisible (*steps[i]);
+    }
+    help.setText ("STUTTER is the repeat engine from ARTINOD STUTTER: it repeats what FLIMMER just played, locked to the tempo. "
+                  "Click a step to choose its rate. A step with a rate repeats during that 16th (several in a row keep repeating), "
+                  "'-' plays the sound as normal. The pattern runs while Logic plays. HOLD works any time. ", juce::dontSendNotification);
+    help.setFont (juce::FontOptions (11.5f));
+    help.setColour (juce::Label::textColourId, flc::dim);
+    help.setJustificationType (juce::Justification::topLeft);
+    pattern.addAndMakeVisible (help);
+}
+
+void StutterPage::resized()
+{
+    main.setBounds (0, 0, 300, getHeight());
+    on.setBounds (10, 28, 130, 30);
+    hold.setBounds (150, 28, 140, 30);
+    mix.setBounds (10, 70, 100, 100);
+    labels[0].setBounds (130, 82, 150, 14);
+    holdRate.setBounds (130, 98, 150, 24);
+    gesture.setBounds (310, 0, getWidth() - 310, 130);
+    const int x0 = 10;
+    labels[1].setBounds (x0, 28, 120, 14);
+    rateA.setBounds (x0, 44, 120, 24);
+    labels[2].setBounds (x0 + 130, 28, 120, 14);
+    rateB.setBounds (x0 + 130, 44, 120, 24);
+    labels[3].setBounds (x0 + 260, 28, 100, 14);
+    ramp.setBounds (x0 + 260, 44, 100, 24);
+    labels[4].setBounds (x0 + 370, 28, 120, 14);
+    reverse.setBounds (x0 + 370, 44, 120, 24);
+    pitch.setBounds (x0 + 510, 22, 90, 100);
+    gate.setBounds (x0 + 610, 22, 90, 100);
+    pattern.setBounds (310, 140, getWidth() - 310, getHeight() - 140);
+    const int sw = (pattern.getWidth() - 20) / FL_ST_STEPS;
+    for (int i = 0; i < FL_ST_STEPS; ++i) steps[i]->setBounds (10 + i * sw, 34, sw - 4, 34);
+    help.setBounds (10, 90, pattern.getWidth() - 20, 80);
+}
+
+void StutterPage::paint (juce::Graphics&) {}
+
+void StutterPage::refresh (const fl_state& st)
+{
+    if (st.st_step != step)
+    {
+        step = st.st_step;
+        for (int i = 0; i < FL_ST_STEPS; ++i) { steps[i]->active = i == step; steps[i]->repaint(); }
+    }
+}
+
+// -------------------------------------------------------------- FX page
+FxSlot::FxSlot (FlimmerProcessor& p, int s) : proc (p), slot (s)
+{
+    title = juce::String (s + 1);
+    for (int t = 0; t < TC_T_COUNT; ++t) type.addItem (tc_type_name (t), t + 1);
+    type.onChange = [this] { if (! updating) proc.changeFxType (slot, type.getSelectedItemIndex()); };
+    addAndMakeVisible (type);
+    on.attach (proc.apvts, fl::id::fxOn (slot), flc::green);
+    addAndMakeVisible (on);
+    left.onClick = [this] { proc.swapFx (slot, slot - 1); };
+    right.onClick = [this] { proc.swapFx (slot, slot + 1); };
+    left.setEnabled (slot > 0);
+    right.setEnabled (slot < TC_SLOTS - 1);
+    left.setTooltip ("Move this module one place earlier in the chain");
+    right.setTooltip ("Move this module one place later in the chain");
+    addAndMakeVisible (left);
+    addAndMakeVisible (right);
+    for (int j = 0; j < TC_PARAMS; ++j)
+    {
+        k[j].attach (proc.apvts, fl::id::fxP (slot, j), "", flc::green);
+        addAndMakeVisible (k[j]);
+    }
+    mixAtt = std::make_unique<SliderAtt> (proc.apvts, fl::id::fxMix (slot), mix);
+    mix.getProperties().set ("prefix", "MIX  ");
+    mix.setDoubleClickReturnValue (true, 1.0);
+    addAndMakeVisible (mix);
+}
+
+void FxSlot::resized()
+{
+    type.setBounds (28, 6, 112, 22);
+    on.setBounds (146, 6, 40, 22);
+    left.setBounds (getWidth() - 66, 6, 28, 22);
+    right.setBounds (getWidth() - 34, 6, 28, 22);
+    const int cw = (getWidth() - 12) / 3;
+    for (int j = 0; j < TC_PARAMS; ++j) k[j].setBounds (6 + (j % 3) * cw, 34 + (j / 3) * 98, cw, 94);
+    mix.setBounds (12, getHeight() - 32, getWidth() - 24, 24);
+}
+
+void FxSlot::paint (juce::Graphics& g)
+{
+    edge = shownType > 0 && on.getToggleState() ? flc::fxColour (shownType).withAlpha (0.6f) : flc::line;
+    const auto r = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (flc::panel);
+    g.fillRoundedRectangle (r, flc::corner);
+    g.setColour (edge);
+    g.drawRoundedRectangle (r, flc::corner, 1.1f);
+    g.setColour (flc::fxColour (shownType));
+    g.setFont (juce::FontOptions (18.f, juce::Font::bold));
+    g.drawText (title, 6, 6, 20, 22, juce::Justification::centred);
+    if (shownType == TC_T_OFF)
+    {
+        g.setColour (flc::dim);
+        g.setFont (juce::FontOptions (12.5f));
+        g.drawFittedText ("Empty place.\nChoose a module above.", getLocalBounds().reduced (20).withTrimmedTop (50), juce::Justification::centredTop, 3);
+    }
+}
+
+void FxSlot::refresh()
+{
+    const int t = juce::jlimit (0, TC_T_COUNT - 1, (int) std::lround (proc.apvts.getRawParameterValue (fl::id::fxType (slot))->load()));
+    if (t == shownType) return;
+    shownType = t;
+    updating = true;
+    type.setSelectedItemIndex (t, juce::dontSendNotification);
+    updating = false;
+    const auto col = flc::fxColour (t);
+    for (int j = 0; j < TC_PARAMS; ++j)
+    {
+        k[j].name.setText (tc_param_name (t, j), juce::dontSendNotification);
+        k[j].setColour (col);
+        k[j].setVisible (t != TC_T_OFF);
+        k[j].slider.updateText();
+    }
+    mix.setColour (juce::Slider::rotarySliderFillColourId, col);
+    mix.setVisible (t != TC_T_OFF);
+    on.setColour (juce::ToggleButton::tickColourId, col);
+    repaint();
+}
+
+FxPage::FxPage (FlimmerProcessor& p) : proc (p)
+{
+    for (int s = 0; s < TC_SLOTS; ++s)
+    {
+        slots[s] = std::make_unique<FxSlot> (proc, s);
+        addAndMakeVisible (*slots[s]);
+    }
+    addAndMakeVisible (global);
+    on.attach (proc.apvts, "fxon", flc::green);
+    freeze.attach (proc.apvts, fl::id::fxfreeze, flc::cyan);
+    freeze.setTooltip ("FREEZE: reverb, delay, grain, reverse and resonator hold what they have. Play over a frozen chord.");
+    routing.attach (proc.apvts, "fxrouting");
+    mix.attach (proc.apvts, "fxmix", "MIX", flc::green);
+    fb.attach (proc.apvts, "fxfb", "FEEDBACK", flc::green);
+    width.attach (proc.apvts, "fxwidth", "WIDTH", flc::green);
+    low.attach (proc.apvts, "fxlow", "LOW CUT", flc::green);
+    high.attach (proc.apvts, "fxhigh", "HIGH CUT", flc::green);
+    for (juce::Component* c : { (juce::Component*) &on, (juce::Component*) &freeze, (juce::Component*) &routing, (juce::Component*) &mix,
+                                (juce::Component*) &fb, (juce::Component*) &width, (juce::Component*) &low, (juce::Component*) &high })
+        global.addAndMakeVisible (c);
+}
+
+void FxPage::resized()
+{
+    const int sw = (getWidth() + 8) / TC_SLOTS;
+    for (int s = 0; s < TC_SLOTS; ++s) slots[s]->setBounds (s * sw, 0, sw - 8, 268);
+    global.setBounds (0, 276, getWidth(), getHeight() - 276);
+    on.setBounds (180, 6, 70, 22);
+    freeze.setBounds (256, 6, 80, 22);
+    routing.setBounds (10, 34, 160, 24);
+    int x = 360;
+    for (auto* k : { &mix, &fb, &width, &low, &high }) { k->setBounds (x, 2, 80, global.getHeight() - 4); x += 90; }
+}
+
+void FxPage::refresh()
+{
+    for (auto& s : slots) s->refresh();
+}
+
+// -------------------------------------------------------------- preset browser
+PresetBrowser::Row::Row (const juce::String& name, const juce::String& i, bool cur, bool usr) : juce::Button (name), info (i), current (cur), user (usr)
+{
+    if (user)
+    {
+        del.setTooltip ("Delete this preset (it goes to the Trash)");
+        addAndMakeVisible (del);
+    }
+}
+
+void PresetBrowser::Row::resized() { del.setBounds (getWidth() - 34, (getHeight() - 24) / 2, 26, 24); }
+
+void PresetBrowser::Row::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    const auto r = getLocalBounds().toFloat().reduced (2.f, 2.f);
+    g.setColour (current ? flc::accent.withAlpha (0.2f) : (down ? flc::panel.brighter (0.15f) : over ? flc::panel.brighter (0.08f) : flc::bg));
+    g.fillRoundedRectangle (r, flc::corner);
+    g.setColour (current ? flc::accent : flc::line);
+    g.drawRoundedRectangle (r, flc::corner, 1.f);
+    g.setColour (current ? flc::accent : flc::text);
+    g.setFont (juce::FontOptions (15.f, juce::Font::bold));
+    const auto t = r.reduced (12.f, 4.f);
+    g.drawText (getButtonText(), t.withHeight (t.getHeight() * 0.5f), juce::Justification::bottomLeft);
+    g.setColour (flc::dim);
+    g.setFont (juce::FontOptions (12.f));
+    g.drawFittedText (info, t.withTrimmedTop (t.getHeight() * 0.5f).withTrimmedRight (user ? 34.f : 0.f).toNearestInt(), juce::Justification::topLeft, 1, 0.9f);
+}
+
+PresetBrowser::PresetBrowser (FlimmerProcessor& p) : proc (p)
+{
+    setWantsKeyboardFocus (true);
+    heading.setFont (juce::FontOptions (13.f, juce::Font::bold).withKerningFactor (0.08f));
+    heading.setColour (juce::Label::textColourId, flc::dim);
+    addAndMakeVisible (heading);
+    view.setViewedComponent (&list, false);
+    view.setScrollBarsShown (true, false);
+    addAndMakeVisible (view);
+    for (const auto& gname : groups())
+    {
+        auto* b = groupButtons.add (new juce::TextButton (gname));
+        b->onClick = [this, gname] { showGroup (gname); };
+        addAndMakeVisible (b);
+    }
+    saveLabel.setText ("SAVE THE CURRENT SOUND AS", juce::dontSendNotification);
+    saveLabel.setFont (juce::FontOptions (11.f, juce::Font::bold));
+    saveLabel.setColour (juce::Label::textColourId, flc::dim);
+    nameBox.setTextToShowWhenEmpty ("Name", flc::dim);
+    nameBox.setColour (juce::TextEditor::backgroundColourId, flc::bg);
+    nameBox.setColour (juce::TextEditor::outlineColourId, flc::line);
+    nameBox.setColour (juce::TextEditor::textColourId, flc::text);
+    nameBox.onReturnKey = [this] { saveAs (nameBox.getText()); };
+    saveBtn.onClick = [this] { saveAs (nameBox.getText()); };
+    saveBtn.setColour (juce::TextButton::buttonColourId, flc::accent.darker (0.6f));
+    folderBtn.onClick = [] { auto d = FlimmerProcessor::userPresetFolder(); d.createDirectory(); d.revealToUser(); };
+    folderBtn.setTooltip ("Opens the folder with your presets (copy them to another Mac, or back them up)");
+    closeBtn.onClick = [this] { if (onClose) onClose(); };
+    for (juce::Component* c : { (juce::Component*) &saveLabel, (juce::Component*) &nameBox, (juce::Component*) &saveBtn,
+                                (juce::Component*) &folderBtn, (juce::Component*) &closeBtn })
+        addAndMakeVisible (c);
+}
+
+juce::StringArray PresetBrowser::groups() const
+{
+    juce::StringArray g;
+    for (int i = 0; i < fl_preset_count(); ++i) g.addIfNotAlreadyThere (fl_preset_group (i));
+    g.add ("USER");
+    return g;
+}
+
+void PresetBrowser::open()
+{
+    const auto t = proc.presetTitle();
+    showGroup (t.startsWith ("USER") ? juce::String ("USER") : juce::String (fl_preset_group (proc.getCurrentProgram())));
+    grabKeyboardFocus();
+}
+
+void PresetBrowser::showGroup (const juce::String& g)
+{
+    group = g;
+    for (auto* b : groupButtons)
+    {
+        const bool on = b->getButtonText() == g;
+        b->setColour (juce::TextButton::buttonColourId, on ? flc::accent.darker (0.65f) : flc::panel);
+        b->setColour (juce::TextButton::textColourOffId, on ? flc::text : flc::dim);
+    }
+    rows.clear();
+    const auto title = proc.presetTitle();
+    if (g == "USER")
+    {
+        const auto files = proc.userPresets();
+        heading.setText (files.isEmpty() ? "USER: no presets yet. Make a sound you like, type a name below and press SAVE."
+                                         : "USER: your own presets (" + juce::String (files.size()) + ")", juce::dontSendNotification);
+        for (const auto& f : files)
+        {
+            const auto name = f.getFileNameWithoutExtension();
+            auto* r = rows.add (new Row (name, "Saved " + f.getLastModificationTime().toString (true, true, false), title == "USER  |  " + name, true));
+            r->onClick = [this, f] { if (proc.loadUserPreset (f) && onClose) onClose(); };
+            r->del.onClick = [this, f] { proc.deleteUserPreset (f); showGroup ("USER"); };
+            list.addAndMakeVisible (r);
+        }
+    }
+    else
+    {
+        int count = 0;
+        for (int i = 0; i < fl_preset_count(); ++i) if (g == fl_preset_group (i)) ++count;
+        heading.setText (g + " (" + juce::String (count) + "): click a preset to load it", juce::dontSendNotification);
+        const bool factory = ! title.startsWith ("USER") && ! title.startsWith ("RANDOM");
+        for (int i = 0; i < fl_preset_count(); ++i)
+        {
+            if (g != fl_preset_group (i)) continue;
+            auto* r = rows.add (new Row (fl_preset_name (i), fl_preset_info (i), factory && i == proc.getCurrentProgram(), false));
+            r->onClick = [this, i] { proc.setCurrentProgram (i); if (onClose) onClose(); };
+            list.addAndMakeVisible (r);
+        }
+    }
+    layoutRows();
+    repaint();
+}
+
+void PresetBrowser::layoutRows()
+{
+    const int w = view.getWidth() - 12;
+    const int h = 52;
+    // two columns: the long groups fit without scrolling
+    const int cols = 2, cw = juce::jmax (100, w / cols);
+    for (int i = 0; i < rows.size(); ++i) rows[i]->setBounds ((i % cols) * cw, (i / cols) * h, cw - 4, h);
+    list.setSize (juce::jmax (100, w), juce::jmax (1, ((rows.size() + cols - 1) / cols) * h));
+}
+
+void PresetBrowser::saveAs (const juce::String& name)
+{
+    if (name.trim().isEmpty()) { nameBox.grabKeyboardFocus(); return; }
+    if (proc.saveUserPreset (name)) { nameBox.clear(); showGroup ("USER"); }
+    else heading.setText ("Could not save the preset in " + FlimmerProcessor::userPresetFolder().getFullPathName(), juce::dontSendNotification);
+}
+
+bool PresetBrowser::keyPressed (const juce::KeyPress& k)
+{
+    if (k == juce::KeyPress::escapeKey) { if (onClose) onClose(); return true; }
+    return false;
+}
+
+void PresetBrowser::resized()
+{
+    const int gw = 150;
+    for (int i = 0; i < groupButtons.size(); ++i) groupButtons[i]->setBounds (10, 10 + i * 34, gw, 30);
+    heading.setBounds (gw + 24, 8, getWidth() - gw - 140, 20);
+    closeBtn.setBounds (getWidth() - 100, 8, 90, 26);
+    view.setBounds (gw + 20, 36, getWidth() - gw - 30, getHeight() - 36 - 56);
+    const int by = getHeight() - 46;
+    saveLabel.setBounds (gw + 24, by - 2, 200, 14);
+    nameBox.setBounds (gw + 24, by + 12, 300, 28);
+    saveBtn.setBounds (gw + 332, by + 12, 80, 28);
+    folderBtn.setBounds (getWidth() - 140, by + 12, 130, 28);
+    layoutRows();
+}
+
+void PresetBrowser::paint (juce::Graphics& g)
+{
+    g.setColour (flc::bg);
+    g.fillRoundedRectangle (getLocalBounds().toFloat(), flc::corner);
+    g.setColour (flc::accent.withAlpha (0.5f));
+    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), flc::corner, 1.2f);
+}
+
+// -------------------------------------------------------------- editor
+FlimmerEditor::FlimmerEditor (FlimmerProcessor& p)
+    : AudioProcessorEditor (&p), proc (p), osc1 (p, 0), osc2 (p, 1), voice (p), modPage (p), stutterPage (p), fxPage (p),
+      keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard), browser (p)
+{
+    setLookAndFeel (&look);
+    addAndMakeVisible (canvas);
+
+    title.setText ("FLIMMER", juce::dontSendNotification);
+    title.setFont (juce::FontOptions (32.f, juce::Font::bold).withKerningFactor (0.12f));
+    title.setColour (juce::Label::textColourId, flc::accent);
+    canvas.addAndMakeVisible (title);
+    canvas.addAndMakeVisible (brand);
+
+    presetBtn.setTooltip ("Click to browse the presets and your own (USER). One click loads a preset.");
+    presetBtn.onClick = [this] { toggleBrowser(); };
+    prevBtn.onClick = [this] { stepPreset (-1); };
+    nextBtn.onClick = [this] { stepPreset (1); };
+    randomBtn.setTooltip ("RANDOM: a new playable patch. Press again for another; SAVE it in the preset browser if you like it.");
+    randomBtn.onClick = [this] { proc.randomize(); browser.setVisible (false); };
+    randomBtn.setColour (juce::TextButton::buttonColourId, flc::violet.darker (0.6f));
+    for (auto* b : { &presetBtn, &prevBtn, &nextBtn, &randomBtn }) canvas.addAndMakeVisible (*b);
+    {
+        int id = 1;
+        for (int z : { 60, 75, 85, 100, 115, 130, 150, 175, 200 }) zoomBox.addItem ("ZOOM " + juce::String (z) + " %", id++);
+        zoomBox.setTooltip ("ZOOM: the size of the window. New FLIMMER windows open at the size you chose last. You can also drag the corner.");
+        zoomBox.onChange = [this] { setZoom (zoomBox.getText().retainCharacters ("0123456789").getFloatValue() / 100.f); };
+        canvas.addAndMakeVisible (zoomBox);
+    }
+    presetInfo.setFont (juce::FontOptions (12.f));
+    presetInfo.setColour (juce::Label::textColourId, flc::dim);
+    canvas.addAndMakeVisible (presetInfo);
+
+    for (juce::Component* c : { (juce::Component*) &osc1, (juce::Component*) &osc2, (juce::Component*) &voice, (juce::Component*) &mixBox,
+                                (juce::Component*) &filterBox, (juce::Component*) &ampBox, (juce::Component*) &modBox, (juce::Component*) &playBox,
+                                (juce::Component*) &macroBox })
+        canvas.addAndMakeVisible (c);
+
+    sub.attach (proc.apvts, "sub", "SUB", flc::accent);
+    noise.attach (proc.apvts, "noise", "NOISE", flc::accent);
+    volume.attach (proc.apvts, fl::id::volume, "LEVEL", flc::accent);
+    volume.slider.setTooltip ("The preset's own level (every preset sets it)");
+    output.attach (proc.apvts, fl::id::output, "OUTPUT", flc::text);
+    output.slider.setTooltip ("Your output level (presets do not change it)");
+    for (auto* k : { &sub, &noise, &volume, &output }) mixBox.addAndMakeVisible (k);
+
+    ftype.attach (proc.apvts, "ftype");
+    filterBox.addAndMakeVisible (ftype);
+    {
+        const char* ids[6] = { "fcut", "freso", "fdrive", "fenv", "fkey", "fvel" };
+        const char* names[6] = { "CUTOFF", "RESO", "DRIVE", "ENV", "KEY", "VELOCITY" };
+        for (int i = 0; i < 6; ++i) { fk[i].attach (proc.apvts, ids[i], names[i], flc::accent); filterBox.addAndMakeVisible (fk[i]); }
+        fk[3].slider.setTooltip ("How much MOD ENV opens (+) or closes (-) the filter, up to 6 octaves");
+    }
+    {
+        const char* ids[5] = { "aa", "ad", "as", "ar", "velamp" };
+        const char* names[5] = { "ATTACK", "DECAY", "SUSTAIN", "RELEASE", "VELOCITY" };
+        for (int i = 0; i < 5; ++i) { ak[i].attach (proc.apvts, ids[i], names[i], flc::cyan); ampBox.addAndMakeVisible (ak[i]); }
+    }
+    {
+        const char* ids[4] = { "ma", "md", "ms", "mr" };
+        const char* names[4] = { "ATTACK", "DECAY", "SUSTAIN", "RELEASE" };
+        for (int i = 0; i < 4; ++i) { mk[i].attach (proc.apvts, ids[i], names[i], flc::violet); modBox.addAndMakeVisible (mk[i]); }
+    }
+    play.attach (proc.apvts, "play");
+    playBox.addAndMakeVisible (play);
+    {
+        const char* ids[4] = { "voices", "glide", "bend", "vspread" };
+        const char* names[4] = { "VOICES", "GLIDE", "BEND", "SPREAD" };
+        for (int i = 0; i < 4; ++i) { pk[i].attach (proc.apvts, ids[i], names[i], flc::dim.brighter (0.4f)); playBox.addAndMakeVisible (pk[i]); }
+    }
+    for (int m = 0; m < FL_MACROS; ++m)
+    {
+        macros[m].attach (proc.apvts, fl::id::macro (m), "", flc::violet);
+        macros[m].name.setVisible (false);
+        macros[m].slider.setTooltip ("Macro: turns several settings at once (see the matrix). Automate it in Logic.");
+        macroBox.addAndMakeVisible (macros[m]);
+        auto& l = macroNames[m];
+        l.setJustificationType (juce::Justification::centred);
+        l.setFont (juce::FontOptions (13.f, juce::Font::bold).withKerningFactor (0.06f));
+        l.setColour (juce::Label::textColourId, flc::violet.brighter (0.3f));
+        l.setEditable (false, true, false);
+        l.setTooltip ("Double-click to rename the macro");
+        l.onTextChange = [this, m] { proc.setMacroName (m, macroNames[m].getText()); };
+        macroBox.addAndMakeVisible (l);
+    }
+
+    const char* tabNames[3] = { "MODULATION", "STUTTER", "FX CHAIN" };
+    for (int i = 0; i < 3; ++i)
+    {
+        tabs[i].setButtonText (tabNames[i]);
+        tabs[i].onClick = [this, i] { showPage (i); };
+        canvas.addAndMakeVisible (tabs[i]);
+    }
+    canvas.addAndMakeVisible (modPage);
+    canvas.addChildComponent (stutterPage);
+    canvas.addChildComponent (fxPage);
+    keyboard.setAvailableRange (24, 108);
+    keyboard.setOctaveForMiddleC (3);
+    keyboard.setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, flc::accent.withAlpha (0.6f));
+    keyboard.setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, flc::accent.withAlpha (0.25f));
+    keyboard.setWantsKeyboardFocus (false);
+    canvas.addAndMakeVisible (keyboard);
+    browser.onClose = [this] { browser.setVisible (false); };
+    canvas.addChildComponent (browser);
+    showPage (0);
+
+    updatePresetText();
+    timerCallback();
+    startTimerHz (30);
+    const float s = proc.getUiScale();
+    setResizable (true, true);
+    setResizeLimits (baseW / 2, baseH / 2, baseW * 2, baseH * 2);   // ZOOM 50-200 %
+    if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) baseW / baseH);
+    setSize (juce::roundToInt (baseW * s), juce::roundToInt (baseH * s));
+}
+
+FlimmerEditor::~FlimmerEditor()
+{
+    stopTimer();
+    setLookAndFeel (nullptr);
+}
+
+void FlimmerEditor::setZoom (float z)
+{
+    z = juce::jlimit (0.5f, 2.0f, z);
+    FlimmerProcessor::saveDefaultUiScale (z);
+    setSize (juce::roundToInt (baseW * z), juce::roundToInt (baseH * z));
+}
+
+void FlimmerEditor::showPage (int i)
+{
+    page = juce::jlimit (0, 2, i);
+    modPage.setVisible (page == 0);
+    stutterPage.setVisible (page == 1);
+    fxPage.setVisible (page == 2);
+    for (int t = 0; t < 3; ++t)
+    {
+        tabs[t].setColour (juce::TextButton::buttonColourId, t == page ? flc::accent.darker (0.65f) : flc::panel);
+        tabs[t].setColour (juce::TextButton::textColourOffId, t == page ? flc::text : flc::dim);
+    }
+}
+
+void FlimmerEditor::updatePresetText()
+{
+    presetBtn.setButtonText (proc.presetTitle() + "   " + juce::String::charToString ((juce::juce_wchar) 0x25BE));
+    presetInfo.setText (proc.presetInfo(), juce::dontSendNotification);
+}
+
+void FlimmerEditor::stepPreset (int d)
+{
+    const int n = fl_preset_count();
+    proc.setCurrentProgram ((proc.getCurrentProgram() + d + n) % n);
+    updatePresetText();
+    if (browser.isVisible()) browser.open();
+}
+
+void FlimmerEditor::toggleBrowser()
+{
+    if (browser.isVisible()) { browser.setVisible (false); return; }
+    browser.setVisible (true);
+    browser.toFront (true);
+    browser.open();
+}
+
+void FlimmerEditor::paint (juce::Graphics& g)
+{
+    g.fillAll (flc::bg);
+    const float s = (float) getWidth() / (float) baseW;
+    // output meter
+    const juce::Rectangle<float> m (1080.f * s, 18.f * s, 148.f * s, 8.f * s);
+    g.setColour (flc::panel);
+    g.fillRoundedRectangle (m, 2.f * s);
+    const double lv = juce::jlimit (0.0, 1.0, (20.0 * std::log10 (std::max (meterOut, 1e-6)) + 60.0) / 60.0);
+    g.setColour (meterOut > 0.98 ? juce::Colour (0xffe05050) : flc::accent.withAlpha (0.85f));
+    g.fillRoundedRectangle (m.withWidth (m.getWidth() * (float) lv), 2.f * s);
+    g.setColour (flc::dim);
+    g.setFont (juce::FontOptions (10.f * s, juce::Font::bold));
+    g.drawText ("OUT", juce::Rectangle<float> (1040.f * s, 14.f * s, 36.f * s, 16.f * s), juce::Justification::centredRight);
+    g.drawText (juce::String (st.active_voices) + (st.active_voices == 1 ? " VOICE   " : " VOICES   ") + juce::String (st.bpm, 1) + " BPM",
+                juce::Rectangle<float> (1000.f * s, 34.f * s, 228.f * s, 14.f * s), juce::Justification::centredRight);
+}
+
+void FlimmerEditor::resized()
+{
+    const float s = (float) getWidth() / (float) baseW;
+    proc.setUiScale (s);
+    canvas.setTransform (juce::AffineTransform::scale (s));
+    canvas.setBounds (0, 0, baseW, baseH);
+
+    title.setBounds (12, 4, 170, 40);
+    brand.setBounds (16, 44, 110, 9);
+    prevBtn.setBounds (196, 12, 28, 28);
+    presetBtn.setBounds (226, 12, 330, 28);
+    nextBtn.setBounds (558, 12, 28, 28);
+    randomBtn.setBounds (594, 12, 76, 28);
+    zoomBox.setBounds (680, 12, 118, 28);
+    {
+        const int pct = juce::roundToInt (s * 100.f);
+        bool found = false;
+        for (int i = 0; i < zoomBox.getNumItems(); ++i)
+            if (zoomBox.getItemText (i).retainCharacters ("0123456789").getIntValue() == pct) { zoomBox.setSelectedItemIndex (i, juce::dontSendNotification); found = true; }
+        if (! found) zoomBox.setText ("ZOOM " + juce::String (pct) + " %", juce::dontSendNotification);
+    }
+    presetInfo.setBounds (196, 42, 800, 16);
+
+    const int yA = 66, hA = 236;
+    osc1.setBounds (12, yA, 296, hA);
+    osc2.setBounds (314, yA, 296, hA);
+    voice.setBounds (616, yA, 470, hA);
+    playBox.setBounds (1092, yA, 136, hA);
+    play.setBounds (10, 24, 116, 22);
+    for (int i = 0; i < 4; ++i) pk[i].setBounds (4 + (i % 2) * 64, 52 + (i / 2) * 90, 64, 86);
+
+    const int yB = 308, hB = 140;
+    filterBox.setBounds (12, yB, 470, hB);
+    ftype.setBounds (60, 3, 90, 20);
+    for (int i = 0; i < 6; ++i) fk[i].setBounds (8 + i * 76, 26, 76, 110);
+    ampBox.setBounds (488, yB, 330, hB);
+    for (int i = 0; i < 5; ++i) ak[i].setBounds (6 + i * 64, 26, 64, 110);
+    modBox.setBounds (824, yB, 262, hB);
+    for (int i = 0; i < 4; ++i) mk[i].setBounds (6 + i * 63, 26, 63, 110);
+    mixBox.setBounds (1092, yB, 136, hB);
+    for (int i = 0; i < 4; ++i)
+    {
+        Knob* k[4] = { &sub, &noise, &volume, &output };
+        k[i]->setBounds (4 + (i % 2) * 64, 20 + (i / 2) * 60, 64, 60);
+    }
+
+    const int yC = 456;
+    macroBox.setBounds (12, yC, 150, 398);
+    for (int m = 0; m < FL_MACROS; ++m)
+    {
+        macroNames[m].setBounds (6, 24 + m * 92, 138, 18);
+        macros[m].setBounds (25, 40 + m * 92, 100, 74);
+    }
+    for (int i = 0; i < 3; ++i) tabs[i].setBounds (168 + i * 130, yC, 124, 26);
+    const juce::Rectangle<int> pageArea (168, yC + 32, baseW - 168 - 12, 366);
+    modPage.setBounds (pageArea);
+    stutterPage.setBounds (pageArea);
+    fxPage.setBounds (pageArea);
+    keyboard.setBounds (12, 862, baseW - 24, 50);
+    keyboard.setKeyWidth ((float) (baseW - 24) / 50.f);
+    browser.setBounds (12, 66, baseW - 24, 788);
+}
+
+void FlimmerEditor::timerCallback()
+{
+    st = proc.displayState();
+    if (proc.presetSerial() != shownSerial) { shownSerial = proc.presetSerial(); updatePresetText(); }
+    meterOut = std::max (st.peak_out, meterOut * 0.85);
+    osc1.refresh (st);
+    osc2.refresh (st);
+    voice.refresh (st);
+    // modulation rings on the main knobs
+    const bool playing = st.active_voices > 0;
+    auto ring = [&] (Knob& k, const juce::String& id, int dst, double scale)
+    {
+        const double m = st.mod_dst[dst] * scale;
+        k.setMod (playing && std::abs (m) > 1e-4 ? juce::jlimit (0.0, 1.0, normOf (proc, id) + m) : -2.0);
+    };
+    ring (fk[0], "fcut", FL_DST_CUTOFF, 6.0 / std::log2 (1000.0));
+    ring (fk[1], "freso", FL_DST_RESO, 1.0);
+    ring (fk[2], "fdrive", FL_DST_DRIVE, 1.0);
+    if (page == 0) modPage.refresh (st);
+    if (page == 1) stutterPage.refresh (st);
+    fxPage.refresh();
+    for (int m = 0; m < FL_MACROS; ++m)
+        if (! macroNames[m].isBeingEdited()) macroNames[m].setText (proc.macroName (m), juce::dontSendNotification);
+    repaint (juce::Rectangle<int> (1000, 10, 240, 44).transformedBy (canvas.getTransform()));
+}
