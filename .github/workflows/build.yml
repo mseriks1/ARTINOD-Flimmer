@@ -19,7 +19,7 @@ jobs:
     runs-on: ${{ inputs.runner || 'macos-15' }}
     env:
       ARCH: ${{ inputs.runner == 'macos-15-intel' && 'x86_64' || 'arm64' }}
-    timeout-minutes: 45
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
 
@@ -38,8 +38,22 @@ jobs:
       - name: Core test (every preset makes sound, on the Mac's own C++ library)
         run: ./build/fl_tests
 
-      - name: Build AU, VST3 and the offline plugin test
-        run: cmake --build build --target Flimmer_AU Flimmer_VST3 FlimmerOfflineTest --parallel
+      # one step per target, each with its own time limit, so a slow or stuck step shows where it is
+      - name: Build the shared plugin code
+        timeout-minutes: 30
+        run: cmake --build build --target Flimmer --parallel --verbose
+
+      - name: Build AU
+        timeout-minutes: 20
+        run: cmake --build build --target Flimmer_AU --parallel --verbose
+
+      - name: Build VST3
+        timeout-minutes: 20
+        run: cmake --build build --target Flimmer_VST3 --parallel --verbose
+
+      - name: Build the offline plugin test
+        timeout-minutes: 20
+        run: cmake --build build --target FlimmerOfflineTest --parallel
 
       - name: Offline plugin test (MIDI, presets through the plugin, browser, state, zoom)
         run: |
