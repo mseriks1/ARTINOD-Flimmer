@@ -36,6 +36,12 @@ enum { D_COLOR = FL_DST_EX_COLOR, D_EXLVL = FL_DST_EX_LEVEL, D_DRY = FL_DST_EX_D
        D_FXFB = FL_DST_FX_FEEDBACK, D_FX1 = FL_DST_FX1_P1, D_FX1MIX = FL_DST_FX1_MIX, D_FX2 = FL_DST_FX2_P1, D_FX2MIX = FL_DST_FX2_MIX,
        D_GLUE = FL_DST_GLUE, D_MG1 = FL_DST_MG1_P1, D_MG1MIX = FL_DST_MG1_MIX, D_MG2 = FL_DST_MG2_P1, D_MG2MIX = FL_DST_MG2_MIX,
        D_MG3 = FL_DST_MG3_P1, D_MG3MIX = FL_DST_MG3_MIX };
+// CORE shapes (BASIC table: 0 sine, 0.33 triangle, 0.67 saw, 1 square; PULSE: 0 square > 1 narrow)
+#define SINE_ 0.0
+#define TRI_ 0.33
+#define SAW_ 0.67
+#define SQR_ 1.0
+enum { D_CORE = FL_DST_CORE_LEVEL, D_CPOS = FL_DST_CORE_POS, D_CDET = FL_DST_CORE_DETUNE, D_ENS = FL_DST_ENSEMBLE };
 // LOOP (0.3)
 enum { LOOP = FL_EX_LOOP };
 enum { LP_GLASS = 0, LP_PULSE, LP_DRUMS, LP_CHOIR, LP_BELLS, LP_DUST, LP_BASS, LP_KEYS, LP_RAIN, LP_BREATH, LP_VOX, LP_WOOD, LP_USER = FL_LOOP_USER };
@@ -62,6 +68,14 @@ struct B {
     if (p.ex_sustain <= 0.0) p.ex_sustain = 1.0;
     return *this;
   }
+  // CORE (0.4): a raw oscillator layer; feed = how much it also plays the engines
+  B& core(int wave, double pos, double level = 0.8, int uni = 1, double det = 0.2, int oct = 0, double feed = 0.0) {
+    p.core_wave = wave; p.core_pos = pos; p.core_level = level; p.core_unison = uni; p.core_detune = det; p.core_octave = oct; p.core_feed = feed; return *this;
+  }
+  B& drift(double x) { p.drift = x; return *this; }
+  B& ens(double x) { p.ensemble = x; return *this; }
+  // no exciter, no engines: CORE alone
+  B& coreOnly() { p.ex_level = 0.0; p.ex_dry = 0.0; p.eng[0].type = FL_E_OFF; p.eng[1].type = FL_E_OFF; return *this; }
   // MANGLE slot: knobs 0..1 as on the panel (missing ones keep the module's defaults)
   B& mg(int slot, int type, std::initializer_list<double> v = {}, double mix = -1.0) {
     mg_default_slot(type, &p.mg[slot]);
@@ -1005,6 +1019,533 @@ P("MANGLE", "Broken Radio", "A voice through a ring modulator, crushed and cut i
    .mg(0, MG_RINGMOD, { 0.6, 0.0, 0.5, 0.4 }, 0.4).mg(1, MG_CRUSH, { 0.65, 0.4, 0.3, 0.55 }, 0.7).mg(2, MG_SLICER, { 0.75, 0.35, 0.4, 0.6 }, 0.4)
    .filt(BP, 1800, 0.3).amp(5, 1000, 1.0, 1200).fx(0, PLATE, 0.5).fxg(0.2).glue(0.4)
    .tone(0.3).r(M2, D_MG3MIX, 0.6).r(M2, D_MG2MIX, 0.3).space().r(M4, D_MG1, 0.3)),
+
+// ============================================================== RAW (0.4): a raw CORE oscillator up front, the engines as colour. Clear and direct
+P("RAW", "Raw Saw Lead", "A detuned saw lead with a biting comb under it and a little glide",
+  "TONE", "DRIVE", "SPACE", "DETUNE", 60,
+  b.ex(PLUCK, 0.5, 0.6, 15).core(W_BASIC, SAW_, 0.85, 3, 0.15).A(COMB, 0.4, 0.6, 0.3, 0.25).mono(60).drift(0.3)
+   .filt(LP24, 4500, 0.25, 0.3).menv(1, 400, 0.3, 300).drive(0.25).amp(1, 600, 1.0, 250).fx(0, DLY(0.75, 25, 5000, 0, 20, 60), 0.25).fxg(0.15).glue(0.45, 0.2, 0.2, 0.5)
+   .tone().r(M2, D_DRIVE, 0.6).space().r(M4, D_CDET, 0.5)),
+P("RAW", "Square Lead", "A hollow square lead; the string under it rings with it",
+  "TONE", "WIDTH", "SPACE", "STRING", 60,
+  b.ex(PLUCK, 0.4, 0.5, 15).core(W_PULSE, 0.15, 0.85, 1, 0.0, 0, 0.35).A(STRING, 0.55, 0.6, 0.1, 0.3).mono(40).drift(0.3)
+   .filt(LP24, 5000, 0.2, 0.2).menv(1, 500, 0.4, 300).amp(1, 600, 1.0, 250).fx(0, PLATE, 0.3).fxg(0.12).glue(0.4, 0.15, 0.15, 0.5)
+   .tone().r(M2, D_CPOS, 0.6).space().r(M4, A_LVL, 0.5)),
+P("RAW", "Sync Sweep Lead", "A hard-sync lead; SWEEP moves the sync for that tearing sound",
+  "TONE", "SWEEP", "SPACE", "DRIVE", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_SYNC, 0.3, 0.85, 2, 0.1).mono(50).drift(0.25).menv(1, 600, 0.2, 300).r(MENV, D_CPOS, 0.4)
+   .filt(LP24, 7000, 0.15).drive(0.2).amp(1, 600, 1.0, 250).fx(0, DLY(0.5, 20, 5000, 0, 20, 50), 0.2).fxg(0.12).glue(0.45, 0.2, 0.2, 0.5)
+   .tone().r(M2, D_CPOS, 0.6).space().r(M4, D_DRIVE, 0.6)),
+P("RAW", "Fat Unison Lead", "Seven supersaws with an ensemble: the big lead",
+  "TONE", "DETUNE", "SPACE", "ENSEMBLE", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_SUPER, 0.2, 0.85, 7, 0.35).mono(30).drift(0.2).ens(0.25)
+   .filt(LP24, 6000, 0.15, 0.2).menv(1, 500, 0.5, 300).amp(2, 600, 1.0, 300).fx(0, PLATE, 0.3).fxg(0.12).glue(0.45, 0.2, 0.25, 0.55)
+   .tone().r(M2, D_CDET, 0.5).space().r(M4, D_ENS, 0.6)),
+P("RAW", "Raw Pluck", "A snappy saw pluck through a short string",
+  "TONE", "SNAP", "SPACE", "BODY", 60,
+  b.ex(PLUCK, 0.7, 0.6, 20).core(W_BASIC, SAW_, 0.8, 2, 0.1).A(STRING, 0.45, 0.6, 0.1, 0.4).drift(0.2)
+   .filt(LP24, 900, 0.2, 0.65).menv(1, 180, 0.0, 150).amp(1, 500, 0.0, 300).fx(0, PLATE, 0.3).fxg(0.12).glue(0.4, 0.2, 0.2, 0.5)
+   .tone().r(M2, FL_DST_CUTOFF, 0.0).r(M2, D_RESO, 0.4).space().r(M4, A_LVL, 0.5)),
+P("RAW", "Pulse Pluck", "A narrow pulse pluck with a woody body under it",
+  "TONE", "WIDTH", "SPACE", "WOOD", 60,
+  b.ex(MALLET, 0.6, 0.55, 12).core(W_PULSE, 0.5, 0.75, 1).A(BODY, 0.45, 0.6, 0.35, 0.35).drift(0.2)
+   .filt(LP24, 1200, 0.15, 0.55).menv(1, 220, 0.0, 150).amp(1, 600, 0.0, 300).fx(0, PLATE, 0.3).fxg(0.12).glue(0.4)
+   .tone().r(M2, D_CPOS, 0.4).space().r(M4, A_LVL, 0.5)),
+P("RAW", "Glass Keys", "A triangle core with struck glass partials on top",
+  "TONE", "GLASS", "SPACE", "HARD", 60,
+  b.ex(MALLET, 0.7, 0.8, 8).core(W_BASIC, TRI_, 0.7).A(BODY, 0.55, 0.75, 0.9, 0.45).drift(0.15)
+   .filt(LP12, 12000).amp(1, 1200, 0.3, 600).fx(0, PLATE, 0.3).fxg(0.12).glue(0.35, 0.1, 0.25, 0.5)
+   .tone().r(M2, A_LVL, 0.5).space().r(M4, D_COLOR, 0.4)),
+P("RAW", "Raw Electric Keys", "A square-ish core and a hammered string: a raw electric piano",
+  "TONE", "BARK", "SPACE", "TREMOLO", 60,
+  b.ex(MALLET, 0.8, 0.6, 12).core(W_BASIC, 0.85, 0.5).A(STRING, 0.55, 0.6, 0.25, 0.6).drift(0.2).lfo(0, SINE, 4.5).r(L1, D_PAN, 0.0)
+   .filt(LP12, 7000, 0.1, 0.3).menv(1, 400, 0.2, 300).drive(0.15).amp(1, 1500, 0.4, 400).fx(0, CHO(0.5, 25, 2, 8, 0, 70), 0.4).fxg(0.15).glue(0.4)
+   .tone().r(M2, D_DRIVE, 0.6).space().r(M4, D_AMP, 0.0).r(M4, D_PAN, 0.6)),
+P("RAW", "Drive Organ", "A driven organ wave with an ensemble",
+  "TONE", "DRIVE", "SPACE", "ENSEMBLE", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_ORGAN, 0.4, 0.8, 2, 0.08).drift(0.15).ens(0.35).drive(0.3)
+   .filt(LP12, 8000).amp(3, 500, 1.0, 120).fx(0, PLATE, 0.25).fxg(0.12).glue(0.45, 0.2, 0.1, 0.5)
+   .tone().r(M2, D_DRIVE, 0.6).space().r(M4, D_ENS, 0.6)),
+P("RAW", "Raw Brass", "Saws that open as they swell, like a synth brass section",
+  "TONE", "BRASS", "SPACE", "DETUNE", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.85, 3, 0.18).drift(0.3).ens(0.15)
+   .filt(LP24, 1200, 0.15, 0.45).menv(40, 400, 0.5, 300).amp(15, 600, 0.9, 300).fx(0, PLATE, 0.3).fxg(0.12).glue(0.45, 0.2, 0.15, 0.5)
+   .tone().r(M2, FL_DST_CUTOFF, 0.3).space().r(M4, D_CDET, 0.5)),
+P("RAW", "Wide Saw Pad", "Supersaws with a singing room under them and an ensemble around",
+  "TONE", "ROOM", "SPACE", "ENSEMBLE", 60,
+  b.ex(BREATH, 0.5, 0.45, 300, 0.6).core(W_SUPER, 0.25, 0.75, 7, 0.3).A(ROOM, 0.7, 0.55, 0.6, 0.35).drift(0.25).ens(0.45)
+   .filt(LP24, 5000, 0.1).amp(250, 800, 1.0, 1200).fx(0, HALL, 0.6).fxg(0.18).glue(0.35, 0.15, 0.15, 0.55)
+   .tone().r(M2, A_LVL, 0.5).space().r(M4, D_ENS, 0.5)),
+P("RAW", "Warm Square Pad", "Detuned squares with a slow filter",
+  "TONE", "MOVE", "SPACE", "ENSEMBLE", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_PULSE, 0.05, 0.8, 3, 0.2).drift(0.3).ens(0.4).lfo(0, TRI, 0.15).r(L1, D_CUT, 0.15)
+   .filt(LP24, 2500, 0.15).amp(300, 800, 1.0, 1200).fx(0, HALL, 0.6).fxg(0.15).glue(0.35, 0.2, 0.1, 0.55)
+   .tone().r(M2, D_CUT, 0.0).r(M2, FL_DST_LFO1_RATE, 0.4).space().r(M4, D_ENS, 0.5)),
+P("RAW", "Hollow Pad", "A hollow wavetable sweeping slowly, with a comb shadow",
+  "TONE", "SWEEP", "SPACE", "COMB", 60,
+  b.ex(BURST, 0.0).core(W_HOLLOW, 0.3, 0.8, 3, 0.2, 0, 0.3).A(COMB, 0.6, 0.55, 0.3, 0.25).drift(0.25).ens(0.3).lfo(0, SINE, 0.1).r(L1, D_CPOS, 0.3)
+   .filt(LP24, 6000, 0.1).amp(250, 800, 1.0, 1200).fx(0, HALL, 0.6).fxg(0.15).glue(0.35)
+   .tone().r(M2, D_CPOS, 0.5).space().r(M4, A_LVL, 0.5)),
+P("RAW", "FM Bell Keys", "An FM wave and a struck metal body: clear, glassy keys",
+  "TONE", "METAL", "SPACE", "INDEX", 60,
+  b.ex(MALLET, 0.7, 0.75, 8).core(W_FM, 0.4, 0.7).A(BODY, 0.6, 0.7, 0.66, 0.4).drift(0.1)
+   .filt(LP12, 12000).amp(1, 1800, 0.25, 700).fx(0, PLATE, 0.3).fxg(0.12).glue(0.35, 0.1, 0.25, 0.5)
+   .tone().r(M2, A_SHAPE, 0.3).space().r(M4, D_CPOS, 0.5)),
+P("RAW", "Digital Lead", "A hard digital wavetable lead with a short echo",
+  "TONE", "SCAN", "SPACE", "CRUSH", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_DIGI, 0.3, 0.8, 1).mono(25).drift(0.15).mg(0, MG_CRUSH, { 0.4, 0.3, 0.1, 0.8 }, 0.0)
+   .filt(LP24, 9000, 0.1).amp(1, 600, 1.0, 250).fx(0, DLY(0.75, 30, 6000, 0, 20, 60), 0.25).fxg(0.12).glue(0.4)
+   .tone().r(M2, D_CPOS, 0.6).space().r(M4, D_MG1MIX, 0.8)),
+P("RAW", "Raw Chord Stab", "A short saw chord with a snap: for stabs and offbeats",
+  "TONE", "SNAP", "SPACE", "DETUNE", 60,
+  b.ex(PLUCK, 0.5, 0.6, 15).core(W_BASIC, SAW_, 0.8, 3, 0.2).A(STRING, 0.35, 0.6, 0.1, 0.25).drift(0.2).ens(0.2)
+   .filt(LP24, 1500, 0.2, 0.55).menv(1, 160, 0.0, 120).amp(1, 260, 0.0, 160).fx(0, PLATE, 0.35).fxg(0.15).glue(0.45)
+   .tone().r(M2, D_RESO, 0.4).space().r(M4, D_CDET, 0.5)),
+P("RAW", "Bit Lead", "A square lead crushed to a few bits",
+  "TONE", "BITS", "SPACE", "RATE", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_PULSE, 0.1, 0.8, 1).mono(30).drift(0.15).mg(0, MG_CRUSH, { 0.65, 0.35, 0.1, 0.7 }, 0.8)
+   .filt(LP24, 9000).amp(1, 600, 1.0, 200).fx(0, DLY(0.75, 25, 5000, 0, 20, 60), 0.2).fxg(0.1).glue(0.4)
+   .tone().r(M2, D_MG1, 0.3).space().r(M4, D_MG1MIX, 0.2)),
+P("RAW", "Fold Lead", "A triangle folded into hard metal harmonics: FOLD drives it",
+  "TONE", "FOLD", "SPACE", "BIAS", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, TRI_, 0.8, 2, 0.1).mono(40).drift(0.2).mg(0, MG_FOLD, { 0.3, 0.6, 0.5, 0.7 }, 0.9)
+   .filt(LP24, 8000).amp(1, 600, 1.0, 250).fx(0, PLATE, 0.25).fxg(0.1).glue(0.4)
+   .tone().r(M2, D_MG1, 0.5).space().r(M4, D_MG1MIX, -0.4)),
+P("RAW", "Ring Lead", "A saw lead ring-modulated in key with the note",
+  "TONE", "RATIO", "SPACE", "MIX", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.8, 2, 0.1).mono(40).drift(0.2).mg(0, MG_RINGMOD, { 0.33, 1.0, 0.1, 0.2 }, 0.5)
+   .filt(LP24, 7000, 0.15).amp(1, 600, 1.0, 250).fx(0, DLY(0.5, 20, 5000, 0, 20, 50), 0.2).fxg(0.1).glue(0.4)
+   .tone().r(M2, D_MG1, 0.35).space().r(M4, D_MG1MIX, 0.5)),
+P("RAW", "Detuned Keys", "Two slightly detuned saws, soft attack, plain and warm",
+  "TONE", "DETUNE", "SPACE", "ENSEMBLE", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.75, 2, 0.12).drift(0.3).ens(0.2)
+   .filt(LP12, 2800, 0.1, 0.3, 0.4).menv(1, 600, 0.2, 400).amp(3, 1200, 0.6, 500).fx(0, PLATE, 0.3).fxg(0.12).glue(0.4)
+   .tone().r(M2, D_CDET, 0.6).space().r(M4, D_ENS, 0.6)),
+
+// ============================================================== HEAVY BASS (0.4): fat, raw, mono basses (inspired by layered bass instruments)
+P("HEAVY BASS", "Fat Saw Bass", "Three detuned saws, a sine sub and a filter that bites",
+  "TONE", "BITE", "DRIVE", "SUB", 36,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.85, 3, 0.15).sub(0.55).mono(0, false).drift(0.15)
+   .filt(LP24, 900, 0.2, 0.45).menv(1, 300, 0.25, 200).drive(0.35).amp(1, 600, 1.0, 150).fxg(0.0).glue(0.6, 0.35, 0.1, 0.35)
+   .tone(0.5).r(M2, D_RESO, 0.5).r(M3, D_DRIVE, 0.6).r(M4, D_SUB, 0.4)),
+P("HEAVY BASS", "Square Sub Bass", "A square and a sub: round, heavy, simple",
+  "TONE", "WIDTH", "DRIVE", "SUB", 36,
+  b.ex(BURST, 0.0).coreOnly().core(W_PULSE, 0.0, 0.8, 1).sub(0.6).mono(0, false)
+   .filt(LP24, 700, 0.15, 0.3).menv(1, 250, 0.3, 200).drive(0.25).amp(1, 600, 1.0, 120).fxg(0.0).glue(0.6, 0.4, 0.0, 0.35)
+   .tone(0.5).r(M2, D_CPOS, 0.5).r(M3, D_DRIVE, 0.6).r(M4, D_SUB, 0.4)),
+P("HEAVY BASS", "Reese Bass", "Detuned saws beating against each other, dark and wide in the middle",
+  "TONE", "BEAT", "DRIVE", "MOVE", 36,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.85, 4, 0.3).sub(0.35).mono(20).drift(0.2).lfo(0, SINE, 0.2).r(L1, D_CUT, 0.1)
+   .filt(LP24, 800, 0.25).drive(0.3).amp(1, 600, 1.0, 150).fxg(0.0).glue(0.55, 0.3, 0.05, 0.4)
+   .tone(0.5).r(M2, D_CDET, 0.5).r(M3, D_DRIVE, 0.6).r(M4, FL_DST_LFO1_RATE, 0.6)),
+P("HEAVY BASS", "Growl Bass", "A saw bass through a vowel that opens and closes in time",
+  "TONE", "GROWL", "DRIVE", "RATE", 36,
+  b.ex(BURST, 0.0).core(W_BASIC, SAW_, 0.75, 2, 0.15, 0, 0.6).A(VOWEL, 0.4, 0.6, 0.3, 0.6).sub(0.4).mono(30).lfoS(0, SINE, D8).r(L1, A_SHAPE, 0.6)
+   .filt(LP24, 2500, 0.2).drive(0.4).amp(1, 600, 1.0, 150).fxg(0.0).glue(0.6, 0.3, 0.1, 0.4)
+   .tone(0.5).r(M2, A_LVL, 0.4).r(M3, D_DRIVE, 0.5).r(M4, FL_DST_LFO1_RATE, 0.5)),
+P("HEAVY BASS", "Pluck Sub Bass", "A plucked string over a clean sine: tight and round",
+  "TONE", "PLUCK", "DRIVE", "SUB", 36,
+  b.ex(PLUCK, 0.8, 0.5, 25).core(W_BASIC, SINE_, 0.7).A(STRING, 0.45, 0.5, 0.05, 0.6).mono(0, false)
+   .filt(LP24, 3000, 0.1).amp(1, 700, 0.7, 150).fxg(0.0).glue(0.55, 0.35, 0.05, 0.35)
+   .tone(0.5).r(M2, A_LVL, 0.5).r(M3, D_DRIVE, 0.6).r(M4, D_CORE, 0.3)),
+P("HEAVY BASS", "Acid Line", "A squelchy saw with a resonant filter and slides",
+  "TONE", "SQUELCH", "DRIVE", "DECAY", 48,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.8).mono(70).filt(LP24, 500, 0.7, 0.55).menv(1, 220, 0.0, 150).drive(0.45)
+   .amp(1, 500, 1.0, 120).fx(0, DLY(0.75, 30, 4000, 0, 10, 50), 0.15).fxg(0.1).glue(0.5, 0.25, 0.1, 0.4)
+   .tone(0.5).r(M2, D_RESO, 0.3).r(M3, D_DRIVE, 0.5).r(M4, FL_DST_CUTOFF, 0.0)),
+P("HEAVY BASS", "Folded Square Bass", "A square folded into a growl: DRIVE pushes it",
+  "TONE", "FOLD", "DRIVE", "SUB", 36,
+  b.ex(BURST, 0.0).coreOnly().core(W_PULSE, 0.1, 0.75).sub(0.45).mono(0, false).mg(0, MG_FOLD, { 0.35, 0.5, 0.6, 0.5 }, 0.7)
+   .filt(LP24, 3000, 0.15).amp(1, 600, 1.0, 120).fxg(0.0).glue(0.6, 0.35, 0.05, 0.35)
+   .tone(0.5).r(M2, D_MG1, 0.5).r(M3, D_DRIVE, 0.6).r(M4, D_SUB, 0.4)),
+P("HEAVY BASS", "Crushed Bass", "A saw bass ground down to a few bits",
+  "TONE", "CRUSH", "DRIVE", "SUB", 36,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.8, 2, 0.1).sub(0.5).mono(0, false).mg(0, MG_CRUSH, { 0.6, 0.4, 0.1, 0.6 }, 0.6)
+   .filt(LP24, 2500, 0.15).amp(1, 600, 1.0, 120).fxg(0.0).glue(0.6, 0.35, 0.05, 0.35)
+   .tone(0.5).r(M2, D_MG1MIX, 0.4).r(M3, D_DRIVE, 0.6).r(M4, D_SUB, 0.4)),
+P("HEAVY BASS", "Wobble Bass", "A filter that wobbles in eighths; RATE changes the speed",
+  "TONE", "DEPTH", "DRIVE", "RATE", 36,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.8, 3, 0.15).sub(0.5).mono(0, false).lfoS(0, SINE, D8, true).r(L1, D_CUT, 0.3)
+   .filt(LP24, 700, 0.35).drive(0.35).amp(1, 600, 1.0, 120).fxg(0.0).glue(0.6, 0.35, 0.05, 0.35)
+   .tone(0.5).r(M2, D_CUT, 0.0).r(M2, D_RESO, 0.3).r(M3, D_DRIVE, 0.5).r(M4, FL_DST_LFO1_RATE, 0.5)),
+P("HEAVY BASS", "Boom Sub", "A sine that drops in pitch on each hit, with a click",
+  "TONE", "CLICK", "DRIVE", "DROP", 36,
+  b.ex(BURST, 0.5, 0.7, 4).core(W_BASIC, 0.1, 0.9).A(OFF, 0.5, 0.5, 0.0).dry(0.5).mono(0, false).menv(0, 120, 0.0, 100).r(MENV, D_PITCH, 0.06)
+   .filt(LP24, 3000).amp(1, 1500, 0.4, 300).fxg(0.0).glue(0.6, 0.4, 0.0, 0.3)
+   .tone(0.5).r(M2, D_DRY, 0.5).r(M3, D_DRIVE, 0.6).r(M4, D_PITCH, 0.0)),
+P("HEAVY BASS", "Body Thump Bass", "A struck wooden body over a sine: a woody, punchy bass",
+  "TONE", "WOOD", "DRIVE", "SUB", 36,
+  b.ex(MALLET, 0.85, 0.5, 12).core(W_BASIC, SINE_, 0.6).A(BODY, 0.45, 0.5, 0.35, 0.6).sub(0.3).mono(0, false)
+   .filt(LP24, 2500, 0.1).amp(1, 900, 0.6, 200).fxg(0.0).glue(0.55, 0.35, 0.05, 0.35)
+   .tone(0.5).r(M2, A_SHAPE, 0.4).r(M3, D_DRIVE, 0.6).r(M4, D_SUB, 0.4)),
+P("HEAVY BASS", "Comb Saw Bass", "A saw playing a tuned metallic comb: hollow and nasty",
+  "TONE", "COMB", "DRIVE", "SUB", 36,
+  b.ex(BURST, 0.0).core(W_BASIC, SAW_, 0.6, 1, 0.0, 0, 0.7).A(COMB, 0.4, 0.6, 0.6, 0.6).sub(0.4).mono(0, false)
+   .filt(LP24, 3000, 0.15).drive(0.3).amp(1, 600, 1.0, 120).fxg(0.0).glue(0.55, 0.3, 0.05, 0.35)
+   .tone(0.5).r(M2, A_SHAPE, 0.4).r(M3, D_DRIVE, 0.5).r(M4, D_SUB, 0.4)),
+P("HEAVY BASS", "Rubber Bass", "A triangle with a bouncy filter and a slide",
+  "TONE", "BOUNCE", "DRIVE", "SUB", 36,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, 0.5, 0.85).sub(0.3).mono(50).filt(LP24, 600, 0.35, 0.4).menv(1, 160, 0.0, 120)
+   .amp(1, 600, 1.0, 120).fxg(0.0).glue(0.55, 0.3, 0.05, 0.35)
+   .tone(0.5).r(M2, D_RESO, 0.4).r(M3, D_DRIVE, 0.6).r(M4, D_SUB, 0.4)),
+P("HEAVY BASS", "Octave Stack Bass", "A saw an octave down under a plucked string",
+  "TONE", "STRING", "DRIVE", "OCTAVE", 48,
+  b.ex(PLUCK, 0.7, 0.55, 20).core(W_BASIC, SAW_, 0.7, 2, 0.1, -1).A(STRING, 0.45, 0.55, 0.05, 0.5).mono(0, false)
+   .filt(LP24, 1500, 0.2, 0.3).menv(1, 300, 0.2, 200).drive(0.25).amp(1, 600, 1.0, 150).fxg(0.0).glue(0.55, 0.3, 0.05, 0.35)
+   .tone(0.5).r(M2, A_LVL, 0.5).r(M3, D_DRIVE, 0.5).r(M4, D_CORE, 0.3)),
+P("HEAVY BASS", "Ring Bass", "A square bass ring-modulated a fifth up: metallic, still in key",
+  "TONE", "RING", "DRIVE", "SUB", 36,
+  b.ex(BURST, 0.0).coreOnly().core(W_PULSE, 0.0, 0.75).sub(0.5).mono(0, false).mg(0, MG_RINGMOD, { 0.33, 1.0, 0.2, 0.3 }, 0.4)
+   .filt(LP24, 2500, 0.15).amp(1, 600, 1.0, 120).fxg(0.0).glue(0.6, 0.35, 0.05, 0.35)
+   .tone(0.5).r(M2, D_MG1MIX, 0.5).r(M3, D_DRIVE, 0.6).r(M4, D_SUB, 0.4)),
+P("HEAVY BASS", "Grit Pulse Bass", "A narrow pulse, driven hard",
+  "TONE", "WIDTH", "DRIVE", "SUB", 36,
+  b.ex(BURST, 0.0).coreOnly().core(W_PULSE, 0.45, 0.85).sub(0.45).mono(0, false).drive(0.6)
+   .filt(LP24, 1600, 0.2, 0.3).menv(1, 250, 0.3, 150).amp(1, 600, 1.0, 120).fxg(0.0).glue(0.6, 0.35, 0.05, 0.35)
+   .tone(0.5).r(M2, D_CPOS, 0.4).r(M3, D_DRIVE, 0.4).r(M4, D_SUB, 0.4)),
+P("HEAVY BASS", "Step Filter Bass", "A saw bass whose filter steps in sixteenths with the song",
+  "TONE", "STEPS", "DRIVE", "SUB", 36,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.8, 2, 0.1).sub(0.45).mono(0, false)
+   .seq({ 1, 0.2, 0.6, 0.0, 0.8, 0.1, 0.4, 0.0, 1, 0.3, 0.6, 0.1, 0.9, 0.0, 0.5, 0.2 }, D16).r(SEQ, D_CUT, 0.4)
+   .filt(LP24, 500, 0.3).drive(0.3).amp(1, 600, 1.0, 120).fxg(0.0).glue(0.6, 0.35, 0.05, 0.35)
+   .tone(0.5).r(M2, D_RESO, 0.4).r(M3, D_DRIVE, 0.5).r(M4, D_SUB, 0.4)),
+P("HEAVY BASS", "Phased Saw Bass", "A saw bass through a slow, deep phaser",
+  "TONE", "PHASE", "DRIVE", "RATE", 36,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.8, 2, 0.12).sub(0.45).mono(0, false).mg(0, MG_PHASER, { 0.2, 0.7, 0.75, 0.4 }, 0.6)
+   .filt(LP24, 2000, 0.15).drive(0.25).amp(1, 600, 1.0, 120).fxg(0.0).glue(0.55, 0.35, 0.05, 0.35)
+   .tone(0.5).r(M2, D_MG1MIX, 0.4).r(M3, D_DRIVE, 0.5).r(M4, D_MG1, 0.4)),
+P("HEAVY BASS", "Tape Saw Bass", "A saw bass through warm, saturated tape",
+  "TONE", "TAPE", "DRIVE", "SUB", 36,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.8, 2, 0.1).sub(0.45).mono(0, false)
+   .filt(LP24, 1800, 0.15, 0.2).menv(1, 300, 0.4, 200).amp(1, 600, 1.0, 120).fx(0, TAP(8, 15, 10, 10, 6000, -60), 1.0).fxg(0.6).glue(0.55, 0.35, 0.05, 0.35)
+   .tone(0.5).r(M2, D_FXMIX, 0.4).r(M3, D_DRIVE, 0.5).r(M4, D_SUB, 0.4)),
+P("HEAVY BASS", "Bowed Saw Bass", "A bowed bass string doubled by a soft saw: long, heavy notes",
+  "TONE", "BOW", "DRIVE", "SUB", 36,
+  b.ex(BOW, 0.7, 0.45, 80, 0.8).core(W_BASIC, SAW_, 0.55, 2, 0.1).A(STRING, 0.6, 0.45, 0.05, 0.5).sub(0.35).mono(20)
+   .filt(LP24, 1800, 0.1).amp(20, 800, 1.0, 300).fxg(0.0).glue(0.5, 0.35, 0.05, 0.35)
+   .tone(0.5).r(M2, D_SUS, 0.2).r(M3, D_DRIVE, 0.6).r(M4, D_SUB, 0.4)),
+
+// ============================================================== PULSE (0.4): rhythmic sounds that move in time with the song
+P("PULSE", "Pulse Saw Gate", "Supersaws chopped into a sixteenth gate",
+  "TONE", "GATE", "SPACE", "DETUNE", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_SUPER, 0.2, 0.8, 5, 0.25).drift(0.2).ens(0.2)
+   .seq({ 1, -1, 1, -1, 1, 1, -1, 1, -1, 1, -1, 1, 1, -1, 1, -1 }, D16).r(SEQ, D_AMP, 1.0)
+   .filt(LP24, 5000, 0.1).amp(2, 600, 1.0, 300).fx(0, PLATE, 0.3).fxg(0.15).glue(0.45)
+   .tone().r(M2, D_AMP, 0.0).r(M2, FL_DST_CUTOFF, 0.0).space().r(M4, D_CDET, 0.5)),
+P("PULSE", "Filter Steps", "A saw whose filter steps through a pattern in sixteenths",
+  "TONE", "DEPTH", "SPACE", "RESO", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.8, 3, 0.15).drift(0.2)
+   .seq({ 1, 0.1, 0.5, 0.0, 0.8, 0.0, 0.3, 0.6, 1, 0.2, 0.0, 0.5, 0.7, 0.0, 0.4, 0.1 }, D16, 0.1).r(SEQ, D_CUT, 0.45)
+   .filt(LP24, 700, 0.35).amp(2, 600, 1.0, 300).fx(0, DLY(0.75, 30, 5000, 0, 20, 60), 0.25).fxg(0.15).glue(0.45)
+   .tone().r(M2, D_CUT, 0.0).space().r(M4, D_RESO, 0.4)),
+P("PULSE", "Triplet Pulse", "A square pad pulsing in eighth-note triplets",
+  "TONE", "RATE", "SPACE", "ENSEMBLE", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_PULSE, 0.1, 0.8, 3, 0.2).drift(0.2).ens(0.3).lfoS(0, SQR, D8T).r(L1, D_AMP, 0.9)
+   .filt(LP24, 4000, 0.1).amp(2, 600, 1.0, 300).fx(0, PLATE, 0.3).fxg(0.15).glue(0.45)
+   .tone().r(M2, FL_DST_LFO1_RATE, 0.3).space().r(M4, D_ENS, 0.5)),
+P("PULSE", "Dotted Echo Keys", "Short keys bouncing in a dotted-eighth echo",
+  "TONE", "ECHO", "SPACE", "FEEDBACK", 60,
+  b.ex(MALLET, 0.6, 0.6, 10).core(W_BASIC, TRI_, 0.7).A(STRING, 0.45, 0.6, 0.15, 0.4).filt(LP12, 8000).amp(1, 500, 0.0, 300)
+   .fx(0, DLY(0.75, 45, 5000, 0, 15, 80), 0.5).fxg(0.3).glue(0.4)
+   .tone().r(M2, D_FX1MIX, 0.4).space().r(M4, D_FXFB, 0.4)),
+P("PULSE", "Offbeat Stab", "A chord stab on every offbeat, by itself",
+  "TONE", "SNAP", "SPACE", "DETUNE", 60,
+  b.ex(PLUCK, 0.5, 0.6, 15).core(W_BASIC, SAW_, 0.8, 3, 0.2).A(STRING, 0.35, 0.6, 0.1, 0.25).drift(0.2)
+   .seq({ -1, -1, 1, -1, -1, -1, 1, -1, -1, -1, 1, -1, -1, -1, 1, 1 }, D16).r(SEQ, D_AMP, 1.0)
+   .filt(LP24, 3500, 0.2).amp(1, 600, 1.0, 200).fx(0, PLATE, 0.3).fxg(0.15).glue(0.45)
+   .tone().r(M2, D_RESO, 0.4).space().r(M4, D_CDET, 0.5)),
+P("PULSE", "Pulse Choir", "A sung choir pulsing in sixteenths, with accents",
+  "TONE", "GATE", "SPACE", "ROOM", 60,
+  b.ex(VOICE, 0.8, 0.5, 30, 0.9).voice(CHOIR, 0.3, 0.0, 1.0).dry(0.7).A(ROOM, 0.5, 0.55, 0.5, 0.3)
+   .seq({ 1, -1, 0.5, -1, 1, -1, 0.5, 0.5, 1, -1, 0.5, -1, 1, 0.5, -1, 0.5 }, D16).r(SEQ, D_AMP, 1.0)
+   .filt(LP12, 9000).amp(3, 600, 1.0, 300).fx(0, PLATE, 0.3).fxg(0.15).glue(0.4)
+   .tone().r(M2, D_AMP, 0.0).space().r(M4, A_LVL, 0.5)),
+P("PULSE", "Step Arp", "One key plays an arpeggio: the sequencer steps the pitch in sixteenths",
+  "TONE", "GLIDE", "SPACE", "ECHO", 48,
+  b.ex(PLUCK, 0.5, 0.6, 15).core(W_BASIC, SAW_, 0.8, 2, 0.1).A(STRING, 0.4, 0.6, 0.1, 0.3).mono(0, false)
+   .seq({ 0, 0.5, 7.0 / 24, 0.5, 0, 10.0 / 24, 7.0 / 24, 0.5, 0, 0.5, 7.0 / 24, 15.0 / 24, 0, 10.0 / 24, 7.0 / 24, 0.5 }, D16).r(SEQ, D_PITCH, 1.0)
+   .filt(LP24, 2500, 0.25, 0.3).menv(1, 150, 0.2, 120).amp(1, 600, 1.0, 200).fx(0, DLY(0.75, 30, 5000, 0, 15, 70), 0.3).fxg(0.2).glue(0.45)
+   .tone().r(M2, FL_DST_CUTOFF, 0.0).space().r(M4, D_FX1MIX, 0.5)),
+P("PULSE", "Sliced Saw Pad", "A held saw pad cut into slices, repeats and reversed bits, in time",
+  "TONE", "DRY", "SPACE", "SLICE", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_SUPER, 0.2, 0.8, 5, 0.25).drift(0.2).ens(0.25).mg(0, MG_SLICER, { 0.75, 0.6, 0.4, 0.5 }, 1.0)
+   .filt(LP24, 5000, 0.1).amp(2, 600, 1.0, 300).fx(0, PLATE, 0.3).fxg(0.15).glue(0.45)
+   .tone().r(M2, D_MG1MIX, -0.7).space().r(M4, D_MG1, -0.25)),
+P("PULSE", "Stutter Saw", "A saw lead with a stutter pattern on the beat",
+  "TONE", "STUTTER", "SPACE", "PITCH", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.8, 3, 0.15).mono(20).pattern("....6666....3333", 1.0).gesture(ST_RATE_16, ST_RATE_32, 2, 0.0, 0.8)
+   .filt(LP24, 5000, 0.15).amp(1, 600, 1.0, 250).fx(0, PLATE, 0.25).fxg(0.12).glue(0.45)
+   .tone().r(M2, D_STMIX, 0.0).space().r(M4, D_PITCH, 0.0)),
+P("PULSE", "Pump Pad", "A pad that ducks on every beat, like sidechain compression",
+  "TONE", "PUMP", "SPACE", "ENSEMBLE", 60,
+  b.ex(BURST, 0.0).core(W_SUPER, 0.2, 0.8, 5, 0.25).A(ROOM, 0.6, 0.55, 0.6, 0.25).drift(0.2).ens(0.35).lfoS(0, SAWUP, D4).r(L1, D_AMP, 0.8)
+   .filt(LP24, 5000, 0.1).amp(2, 600, 1.0, 400).fx(0, PLATE, 0.3).fxg(0.15).glue(0.45)
+   .tone().r(M2, D_AMP, 0.0).space().r(M4, D_ENS, 0.5)),
+P("PULSE", "Gated Room", "A struck room gated into a rhythm",
+  "TONE", "GATE", "SPACE", "RING", 60,
+  b.ex(MALLET, 0.8, 0.6, 15).core(W_BASIC, TRI_, 0.4).A(ROOM, 0.7, 0.6, 0.6, 0.7)
+   .seq({ 1, -1, 1, 1, -1, 1, -1, 1, 1, -1, 1, -1, 1, 1, -1, -1 }, D16).r(SEQ, D_AMP, 1.0)
+   .filt(LP12, 9000).amp(1, 900, 1.0, 400).fx(0, PLATE, 0.25).fxg(0.12).glue(0.45)
+   .tone().r(M2, D_AMP, 0.0).space().r(M4, A_DEC, 0.3)),
+P("PULSE", "Sixteenth Bass", "A bass that plays straight sixteenths on one held key",
+  "TONE", "BITE", "DRIVE", "SUB", 36,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.8, 2, 0.1).sub(0.45).mono(0, false)
+   .seq({ 1, -0.6, 1, -0.6, 1, -0.6, 1, -0.6, 1, -0.6, 1, -0.6, 1, -0.6, 1, -0.6 }, D16).r(SEQ, D_AMP, 1.0).r(SEQ, D_CUT, 0.15)
+   .filt(LP24, 900, 0.25).drive(0.3).amp(1, 600, 1.0, 120).fxg(0.0).glue(0.6, 0.35, 0.05, 0.35)
+   .tone(0.5).r(M2, D_RESO, 0.4).r(M3, D_DRIVE, 0.5).r(M4, D_SUB, 0.4)),
+P("PULSE", "Glitch Pulse", "Saws cut into slices and crushed",
+  "TONE", "CRUSH", "SPACE", "CHANCE", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.8, 3, 0.2).mg(0, MG_SLICER, { 1.0, 0.7, 0.5, 0.6 }, 1.0).mg(1, MG_CRUSH, { 0.55, 0.35, 0.2, 0.7 }, 0.0)
+   .filt(LP24, 6000, 0.1).amp(2, 600, 1.0, 300).fx(0, PLATE, 0.2).fxg(0.1).glue(0.45)
+   .tone().r(M2, D_MG2MIX, 0.8).space().r(M4, D_MG1, -0.25)),
+P("PULSE", "Gated Saw Strings", "Bowed strings and a saw, gated in sixteenths",
+  "TONE", "GATE", "SPACE", "BOW", 60,
+  b.ex(BOW, 0.7, 0.5, 30, 0.8).core(W_BASIC, SAW_, 0.5, 3, 0.2).A(STRING, 0.6, 0.55, 0.1, 0.5).ens(0.2)
+   .seq({ 1, -1, 1, -1, 1, 1, -1, 1, -1, 1, -1, 1, 1, -1, 1, -1 }, D16).r(SEQ, D_AMP, 1.0)
+   .filt(LP12, 8000).amp(3, 800, 1.0, 300).fx(0, PLATE, 0.3).fxg(0.15).glue(0.45)
+   .tone().r(M2, D_AMP, 0.0).space().r(M4, D_SUS, 0.3)),
+P("PULSE", "Wood Tick Pulse", "The ticking wood loop at its own pitch, tuning a square core",
+  "TONE", "CORE", "SPACE", "WOOD", 60,
+  b.ex(LOOP, 0.7, 0.5, 5, 1.0).loop(LP_WOOD, LD_FWD, SYNC, LEN_AUTO, SL8, false).dry(0.7).core(W_PULSE, 0.2, 0.5, 1, 0.0, 0, 0.0)
+   .A(BODY, 0.5, 0.6, 0.0, 0.6).seq({ 1, -1, -1, 1, -1, -1, 1, -1, 1, -1, -1, 1, -1, 1, -1, -1 }, D16).r(SEQ, D_CORE, 0.5)
+   .filt(LP12, 9000).amp(1, 600, 1.0, 300).fx(0, PLATE, 0.25).fxg(0.12).glue(0.5)
+   .tone().r(M2, D_CORE, 0.4).space().r(M4, A_LVL, 0.5)),
+P("PULSE", "Vowel Steps", "A saw through a vowel that changes every sixteenth",
+  "TONE", "TALK", "SPACE", "DRIVE", 60,
+  b.ex(BURST, 0.0).core(W_BASIC, SAW_, 0.6, 2, 0.1, 0, 0.6).A(VOWEL, 0.45, 0.6, 0.2, 0.6)
+   .seq({ 0, 0.5, 1, 0.25, 0.75, 0, 1, 0.5, 0.25, 1, 0, 0.75, 0.5, 0.25, 1, 0 }, D16, 0.2).r(SEQ, A_SHAPE, 0.8)
+   .filt(LP12, 8000).amp(2, 600, 1.0, 300).fx(0, PLATE, 0.25).fxg(0.12).glue(0.45)
+   .tone().r(M2, FL_DST_EX_LEVEL, 0.0).r(M2, A_LVL, 0.4).space().r(M4, D_DRIVE, 0.6)),
+P("PULSE", "Phase Pulse", "A gated pad through a phaser that sweeps once a bar",
+  "TONE", "PHASE", "SPACE", "GATE", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_PULSE, 0.15, 0.8, 3, 0.2).ens(0.2).mg(0, MG_PHASER, { 0.15, 0.8, 0.7, 0.5 }, 0.7)
+   .lfoS(0, SQR, D8).r(L1, D_AMP, 0.8).filt(LP24, 5000, 0.1).amp(2, 600, 1.0, 300).fx(0, PLATE, 0.25).fxg(0.12).glue(0.45)
+   .tone().r(M2, D_MG1MIX, 0.3).space().r(M4, D_AMP, 0.0).r(M4, FL_DST_LFO1_RATE, 0.3)),
+P("PULSE", "Half-time Throb", "A heavy pad that throbs on the quarter notes",
+  "TONE", "THROB", "SPACE", "DRIVE", 48,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.8, 4, 0.25).sub(0.3).drift(0.2).ens(0.2).lfoS(0, SINE, D4).r(L1, D_CUT, 0.3).r(L1, D_AMP, 0.4)
+   .filt(LP24, 1200, 0.25).drive(0.3).amp(2, 600, 1.0, 300).fx(0, PLATE, 0.2).fxg(0.1).glue(0.5, 0.3)
+   .tone().r(M2, D_RESO, 0.4).space().r(M4, D_DRIVE, 0.5)),
+P("PULSE", "Tape Stop Pulse", "A saw groove that stops like a tape at the end of every bar",
+  "TONE", "STOP", "SPACE", "GATE", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.8, 3, 0.15).mg(0, MG_TAPESTOP, { 0.0, 0.33, 0.3, 0.4 }, 1.0)
+   .seq({ 1, -1, 1, -1, 1, 1, -1, 1, -1, 1, -1, 1, 1, -1, 1, -1 }, D16).r(SEQ, D_AMP, 1.0)
+   .filt(LP24, 5000, 0.15).amp(2, 600, 1.0, 300).fx(0, PLATE, 0.25).fxg(0.12).glue(0.45)
+   .tone().r(M2, D_MG1, 0.85).space().r(M4, D_AMP, 0.0)),
+P("PULSE", "Reverse Gate", "Every note plays backwards after itself, gated in sixteenths",
+  "TONE", "BACKWARDS", "SPACE", "GATE", 60,
+  b.ex(PLUCK, 0.6, 0.6, 20).core(W_BASIC, SAW_, 0.7, 2, 0.15).A(STRING, 0.5, 0.6, 0.1, 0.4).echo(0.8, D4, SAME, 0.6)
+   .seq({ 1, -1, 1, 1, -1, 1, -1, 1, 1, -1, 1, -1, 1, 1, -1, 1 }, D16).r(SEQ, D_AMP, 0.9)
+   .filt(LP24, 5000, 0.15).amp(1, 700, 1.0, 300).fx(0, PLATE, 0.25).fxg(0.12).glue(0.45)
+   .tone().r(M2, D_ECHO, 0.2).space().r(M4, D_AMP, 0.0)),
+
+// ============================================================== REV (0.4): reverse instruments with a clear core
+P("REV", "Reverse Saw Swell", "Saws swell in backwards over a half note and hit forward",
+  "TONE", "SWELL", "SPACE", "DETUNE", 60,
+  b.ex(PLUCK, 0.6, 0.6, 20).core(W_BASIC, SAW_, 0.8, 3, 0.15).A(STRING, 0.5, 0.6, 0.1, 0.35).drift(0.2).swell(1.0, D2, true)
+   .filt(LP24, 5000, 0.15).amp(1, 800, 1.0, 400).fx(0, PLATE, 0.3).fxg(0.15).glue(0.45)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, D_CDET, 0.5)),
+P("REV", "Reverse Core Piano", "A hammered string and a triangle, rising backwards into the beat",
+  "TONE", "SWELL", "SPACE", "HAMMER", 60,
+  b.ex(MALLET, 0.8, 0.55, 12).core(W_BASIC, TRI_, 0.55).A(STRING, 0.6, 0.6, 0.2, 0.6).swell(1.0, D4, true)
+   .filt(LP12, 9000).amp(1, 1200, 0.5, 600).fx(0, PLATE, 0.3).fxg(0.15).glue(0.4)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, D_COLOR, 0.4)),
+P("REV", "Reverse Pad Bloom", "A supersaw pad that blooms in backwards over a bar",
+  "TONE", "BLOOM", "SPACE", "ENSEMBLE", 60,
+  b.ex(BURST, 0.0).core(W_SUPER, 0.25, 0.8, 7, 0.3).A(ROOM, 0.7, 0.55, 0.6, 0.25).drift(0.25).ens(0.4).swell(1.0, D1BAR, false)
+   .filt(LP24, 5000, 0.1).amp(1, 800, 1.0, 1200).fx(0, HALL, 0.5).fxg(0.15).glue(0.4)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, D_ENS, 0.5)),
+P("REV", "Backwards Saw Bass", "A saw bass that swells in backwards on the quarter note",
+  "TONE", "SWELL", "DRIVE", "SUB", 36,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.8, 2, 0.12).sub(0.45).mono(0, false).swell(1.0, D4, false)
+   .filt(LP24, 1200, 0.2).drive(0.3).amp(1, 600, 1.0, 120).fxg(0.0).glue(0.6, 0.35, 0.05, 0.35)
+   .tone(0.5).r(M2, D_SWELL, -0.6).r(M3, D_DRIVE, 0.5).r(M4, D_SUB, 0.4)),
+P("REV", "Reverse Pluck Echo", "A saw pluck, then the same note backwards an eighth later",
+  "TONE", "BACKWARDS", "SPACE", "SNAP", 60,
+  b.ex(PLUCK, 0.7, 0.6, 20).core(W_BASIC, SAW_, 0.7, 2, 0.1).A(STRING, 0.5, 0.6, 0.1, 0.4).echo(1.0, D8, SAME, 0.8)
+   .filt(LP24, 1500, 0.2, 0.5).menv(1, 200, 0.0, 150).amp(1, 700, 0.2, 400).fx(0, PLATE, 0.3).fxg(0.15).glue(0.4)
+   .tone().r(M2, D_ECHO, -0.5).space().r(M4, D_RESO, 0.4)),
+P("REV", "Reverser Lead", "A saw lead; what you play comes back reversed half a bar later",
+  "TONE", "BACKWARDS", "SPACE", "LENGTH", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.8, 3, 0.15).mono(40).drift(0.2).mg(0, MG_REVERSER, { 0.5, 0.0, 0.4, 0.2 }, 0.5)
+   .filt(LP24, 5000, 0.15).amp(1, 600, 1.0, 250).fx(0, PLATE, 0.25).fxg(0.12).glue(0.45)
+   .tone().r(M2, D_MG1MIX, 0.4).space().r(M4, D_MG1, 0.25)),
+P("REV", "Reverse Bell Core", "An FM bell over a sine, heard backwards into the beat",
+  "TONE", "SWELL", "SPACE", "METAL", 72,
+  b.ex(MALLET, 0.8, 0.7, 10).core(W_FM, 0.3, 0.5).A(BODY, 0.6, 0.65, 0.66, 0.6).swell(1.0, D2, true)
+   .filt(LP12, 12000).amp(1, 1500, 0.4, 700).fx(0, PLATE, 0.3).fxg(0.15).glue(0.4, 0.1, 0.25)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, A_SHAPE, 0.3)),
+P("REV", "Reverse Choir Core", "A sung 'aah' and a soft saw swelling in backwards",
+  "TONE", "SWELL", "SPACE", "VOICE", 60,
+  b.ex(VOICE, 0.8, 0.5, 80, 0.9).voice(AAH, 0.3, 0.0, 1.0).dry(0.7).core(W_BASIC, SAW_, 0.4, 3, 0.2).A(ROOM, 0.6, 0.55, 0.5, 0.3)
+   .swell(1.0, D2, false).filt(LP12, 8000).amp(10, 1000, 1.0, 800).fx(0, PLATE, 0.3).fxg(0.15).glue(0.4)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, D_DRY, 0.3)),
+P("REV", "Reverse Loop Keys", "The keys loop played backwards over a clean saw core",
+  "TONE", "CORE", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 10, 1.0).loop(LP_KEYS, LD_REV).dry(0.85).core(W_BASIC, SAW_, 0.35, 2, 0.1).voices(4)
+   .filt(LP12, 9000).amp(1, 800, 1.0, 500).fx(0, PLATE, 0.25).fxg(0.12).glue(0.4)
+   .tone().r(M2, D_CORE, 0.4).space().r(M4, D_POS, 0.5)),
+P("REV", "Reverse Octave Echo", "A pluck answered by its reversed echo an octave up",
+  "TONE", "BACKWARDS", "SPACE", "SPARKLE", 60,
+  b.ex(PLUCK, 0.7, 0.65, 20).core(W_BASIC, TRI_, 0.6).A(STRING, 0.55, 0.6, 0.1, 0.45).echo(0.9, D4, UP, 0.8)
+   .filt(LP12, 10000).amp(1, 800, 0.2, 500).fx(0, PLATE, 0.3).fxg(0.15).glue(0.4)
+   .tone().r(M2, D_ECHO, -0.4).space().r(M4, D_COLOR, 0.4)),
+P("REV", "Reverse String Bloom", "Bowed strings and saws swelling in backwards over a bar",
+  "TONE", "BLOOM", "SPACE", "BOW", 55,
+  b.ex(BOW, 0.75, 0.5, 120, 0.85).core(W_BASIC, SAW_, 0.45, 3, 0.2).A(STRING, 0.7, 0.5, 0.1, 0.5).ens(0.3).swell(1.0, D1BAR, false)
+   .filt(LP12, 7000).amp(30, 1000, 1.0, 1000).fx(0, HALL, 0.5).fxg(0.15).glue(0.4)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, D_SUS, 0.3)),
+P("REV", "Reverse Pulse Arp", "The glass arpeggio backwards, gated, over a pulse core",
+  "TONE", "GATE", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_GLASS, LD_REV).dry(0.8).core(W_PULSE, 0.2, 0.35, 1).voices(4)
+   .seq({ 1, -1, 1, 1, -1, 1, 1, -1, 1, -1, 1, 1, -1, 1, 1, -1 }, D16).r(SEQ, D_AMP, 0.8)
+   .filt(LP12, 10000).amp(1, 800, 1.0, 500).fx(0, PLATE, 0.25).fxg(0.12).glue(0.4)
+   .tone().r(M2, D_AMP, 0.0).space().r(M4, D_POS, 0.5)),
+P("REV", "Reverse Stab", "A short saw stab that rises backwards over an eighth into the hit",
+  "TONE", "SWELL", "SPACE", "DETUNE", 60,
+  b.ex(PLUCK, 0.6, 0.6, 15).core(W_BASIC, SAW_, 0.8, 3, 0.2).A(STRING, 0.35, 0.6, 0.1, 0.25).swell(1.0, D8, true)
+   .filt(LP24, 3000, 0.2, 0.3).menv(1, 400, 0.2, 200).amp(1, 700, 0.5, 250).fx(0, PLATE, 0.3).fxg(0.15).glue(0.45)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, D_CDET, 0.5)),
+P("REV", "Suck-in Lead", "A mono lead that sucks in over a quarter note on every note",
+  "TONE", "SUCK", "SPACE", "DRIVE", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_BASIC, SAW_, 0.85, 3, 0.15).mono(30, false).swell(1.0, D4, false)
+   .filt(LP24, 5000, 0.15).drive(0.2).amp(1, 600, 1.0, 250).fx(0, PLATE, 0.25).fxg(0.12).glue(0.45)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, D_DRIVE, 0.6)),
+P("REV", "Rewind Pad", "A square pad that rewinds itself an octave down after each chord",
+  "TONE", "REWIND", "SPACE", "ENSEMBLE", 60,
+  b.ex(BURST, 0.0).coreOnly().core(W_PULSE, 0.1, 0.8, 3, 0.2).ens(0.35).echo(0.7, D2, DOWN, 0.8)
+   .filt(LP24, 4000, 0.1).amp(30, 800, 1.0, 600).fx(0, HALL, 0.4).fxg(0.15).glue(0.4)
+   .tone().r(M2, D_ECHO, 0.3).space().r(M4, D_ENS, 0.5)),
+P("REV", "Reverse Glass Core", "Glass partials and a sine, swelling in backwards",
+  "TONE", "SWELL", "SPACE", "GLASS", 72,
+  b.ex(MALLET, 0.75, 0.85, 8).core(W_BASIC, SINE_, 0.5).A(BODY, 0.6, 0.8, 1.0, 0.6).swell(1.0, D4, false)
+   .filt(LP12, 14000).amp(1, 1200, 0.5, 700).fx(0, AIRY, 0.4).fxg(0.15).glue(0.35, 0.0, 0.3)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, A_LVL, 0.4)),
+P("REV", "Reverse Drum Hits", "The drum loop backwards at its own pitch, with a saw core tuned to the key",
+  "TONE", "CORE", "SPACE", "SCRUB", 48,
+  b.ex(LOOP, 0.6, 0.5, 5, 1.0).loop(LP_DRUMS, LD_REV, SYNC, LEN_AUTO, SL8, false).dry(0.9).core(W_BASIC, SAW_, 0.3, 2, 0.1).mono(0, false)
+   .filt(LP12, 12000).amp(1, 800, 1.0, 300).fx(0, PLATE, 0.2).fxg(0.1).glue(0.5, 0.3, 0.1)
+   .tone().r(M2, D_CORE, 0.5).space().r(M4, D_POS, 0.5)),
+P("REV", "Reverse Tape Keys", "Keys rising backwards through worn tape",
+  "TONE", "SWELL", "SPACE", "WEAR", 60,
+  b.ex(MALLET, 0.75, 0.55, 12).core(W_BASIC, TRI_, 0.6).A(STRING, 0.55, 0.55, 0.2, 0.5).swell(1.0, D4, true)
+   .filt(LP12, 7000).amp(1, 1200, 0.5, 600).fx(0, TAP(6, 40, 25, 20, 6500, -45), 0.8).fxg(0.4).glue(0.4)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, D_FX1MIX, 0.4)),
+P("REV", "Reverse Shimmer Core", "A saw core feeding a shimmer, swelling in backwards",
+  "TONE", "SWELL", "SPACE", "SPIRAL", 60,
+  b.ex(BURST, 0.0).core(W_BASIC, SAW_, 0.6, 3, 0.15, 0, 0.5).A(SHIMMER, 0.65, 0.6, 0.6, 0.35).swell(1.0, D2, false)
+   .filt(LP12, 9000).amp(1, 800, 1.0, 900).fx(0, PLATE, 0.3).fxg(0.15).glue(0.4)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, A_LVL, 0.5)),
+P("REV", "Mirror Pluck", "Each pluck followed by its own mirror image, a quarter note later",
+  "TONE", "MIRROR", "SPACE", "SNAP", 60,
+  b.ex(PLUCK, 0.7, 0.6, 20).core(W_PULSE, 0.3, 0.6).A(STRING, 0.5, 0.6, 0.1, 0.45).echo(1.0, D4, SAME, 0.6)
+   .filt(LP24, 2000, 0.2, 0.45).menv(1, 200, 0.0, 150).amp(1, 700, 0.2, 400).fx(0, PLATE, 0.25).fxg(0.12).glue(0.4)
+   .tone().r(M2, D_ECHO, -0.4).space().r(M4, D_RESO, 0.4)),
+
+// ============================================================== VOX (0.4): the voice as an instrument
+P("VOX", "Vox Pad", "A sung 'aah' over a soft saw core, in a light room",
+  "TONE", "VOICE", "SPACE", "ENSEMBLE", 60,
+  b.ex(VOICE, 0.8, 0.5, 120, 0.9).voice(AAH, 0.3, 0.0, 1.0).dry(0.8).core(W_BASIC, SAW_, 0.35, 3, 0.2).A(ROOM, 0.6, 0.55, 0.5, 0.25).ens(0.3)
+   .filt(LP12, 8000).amp(30, 1000, 1.0, 800).fx(0, PLATE, 0.3).fxg(0.15).glue(0.4)
+   .tone().r(M2, D_DRY, 0.2).r(M2, D_CORE, -0.2).space().r(M4, D_ENS, 0.5)),
+P("VOX", "Breath Vox", "A whispered voice and breath, close and airy",
+  "TONE", "AIR", "SPACE", "BREATH", 60,
+  b.ex(VOICE, 0.8, 0.6, 80, 0.9).voice(WHISPER, 0.3, 0.0, 1.0).dry(0.85).core(W_BASIC, SINE_, 0.3).A(ROOM, 0.55, 0.6, 0.5, 0.2)
+   .filt(LP12, 12000).amp(20, 1000, 1.0, 600).fx(0, PLATE, 0.3).fxg(0.15).glue(0.35, 0.0, 0.3)
+   .tone().r(M2, D_COLOR, 0.3).space().r(M4, A_LVL, 0.5)),
+P("VOX", "Vox Chop Groove", "The chopped choir loop in key, gated on the offbeats",
+  "TONE", "GATE", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_CHOIR).dry(0.9).core(W_BASIC, SINE_, 0.25).voices(4)
+   .seq({ 1, -1, 1, 1, -1, 1, 1, -1, 1, 1, -1, 1, -1, 1, 1, -1 }, D16).r(SEQ, D_AMP, 0.6)
+   .filt(LP12, 10000).amp(1, 800, 1.0, 400).fx(0, PLATE, 0.25).fxg(0.12).glue(0.4)
+   .tone().r(M2, D_AMP, 0.0).space().r(M4, D_POS, 0.5)),
+P("VOX", "Vox Lead", "A sung 'eeh' as a mono lead, with glide",
+  "TONE", "FORMANT", "SPACE", "ECHO", 60,
+  b.ex(VOICE, 0.8, 0.55, 40, 0.9).voice(EEH, 0.3, 0.0, 1.0).dry(0.9).core(W_BASIC, SAW_, 0.25, 2, 0.1).A(OFF, 0.5, 0.5, 0.0).mono(80)
+   .filt(LP12, 9000).amp(5, 800, 1.0, 300).fx(0, DLY(0.75, 30, 5000, 0, 20, 60), 0.3).fxg(0.15).glue(0.4)
+   .tone().r(M2, FL_DST_EX_COLOR, 0.0).r(M2, D_CORE, 0.3).space().r(M4, D_FX1MIX, 0.4)),
+P("VOX", "Choir Core", "A choir carried by a wide supersaw underneath",
+  "TONE", "SAW", "SPACE", "ENSEMBLE", 60,
+  b.ex(VOICE, 0.8, 0.5, 120, 0.9).voice(CHOIR, 0.3, 0.0, 1.0).dry(0.8).core(W_SUPER, 0.2, 0.4, 5, 0.25).A(ROOM, 0.65, 0.55, 0.5, 0.25).ens(0.35)
+   .filt(LP12, 8000).amp(40, 1000, 1.0, 900).fx(0, HALL, 0.4).fxg(0.15).glue(0.4)
+   .tone().r(M2, D_CORE, 0.3).space().r(M4, D_ENS, 0.5)),
+P("VOX", "Vox Bells", "A voice struck against tuned bells",
+  "TONE", "BELLS", "SPACE", "VOICE", 72,
+  b.ex(VOICE, 0.8, 0.6, 40, 0.9).voice(OOH, 0.3, 0.0, 1.0).dry(0.6).A(BODY, 0.6, 0.65, 0.66, 0.5).core(W_FM, 0.2, 0.3)
+   .filt(LP12, 12000).amp(5, 1200, 0.6, 700).fx(0, PLATE, 0.3).fxg(0.15).glue(0.35, 0.1, 0.25)
+   .tone().r(M2, A_LVL, 0.4).space().r(M4, D_DRY, 0.3)),
+P("VOX", "Talking Saw", "A saw singing through a vowel that moves slowly: a talking synth",
+  "TONE", "VOWEL", "SPACE", "RATE", 60,
+  b.ex(BURST, 0.0).core(W_BASIC, SAW_, 0.5, 2, 0.1, 0, 0.8).A(VOWEL, 0.5, 0.6, 0.3, 0.8).lfo(0, TRI, 0.4).r(L1, A_SHAPE, 0.6)
+   .filt(LP12, 9000).amp(5, 800, 1.0, 400).fx(0, PLATE, 0.25).fxg(0.12).glue(0.45)
+   .tone().r(M2, A_SHAPE, 0.5).space().r(M4, FL_DST_LFO1_RATE, 0.5)),
+P("VOX", "Talking Bass", "A bass that says 'wow': a saw through a vowel, opened by each note",
+  "TONE", "VOWEL", "DRIVE", "SUB", 36,
+  b.ex(BURST, 0.0).core(W_BASIC, SAW_, 0.55, 2, 0.1, 0, 0.8).A(VOWEL, 0.4, 0.6, 0.0, 0.8).sub(0.4).mono(30)
+   .menv(1, 350, 0.0, 200).r(MENV, A_SHAPE, 0.8).filt(LP24, 3000, 0.15).drive(0.3).amp(1, 600, 1.0, 150).fxg(0.0).glue(0.6, 0.35, 0.05, 0.35)
+   .tone(0.5).r(M2, A_SHAPE, 0.4).r(M3, D_DRIVE, 0.5).r(M4, D_SUB, 0.4)),
+P("VOX", "Vox Arp Core", "The sung arpeggio loop over a pulse core",
+  "TONE", "CORE", "SPACE", "SCRUB", 60,
+  b.ex(LOOP, 0.6, 0.5, 8, 1.0).loop(LP_VOX).dry(0.9).core(W_PULSE, 0.2, 0.3).voices(4)
+   .filt(LP12, 10000).amp(1, 800, 1.0, 400).fx(0, DLY(0.75, 30, 5000, 0, 20, 60), 0.25).fxg(0.12).glue(0.4)
+   .tone().r(M2, D_CORE, 0.4).space().r(M4, D_POS, 0.5)),
+P("VOX", "Grain Choir", "A choir broken into a cloud of grains, with a sine core",
+  "TONE", "GRAINS", "SPACE", "SPEED", 60,
+  b.ex(GRAINS, 0.8, 0.5, 120, 0.9).voice(CHOIR, 0.3, 0.3, 1.0).dens(0.6).dry(0.8).core(W_BASIC, SINE_, 0.3).A(OFF, 0.5, 0.5, 0.0)
+   .filt(LP12, 10000).amp(30, 1000, 1.0, 800).fx(0, PLATE, 0.3).fxg(0.15).glue(0.4)
+   .tone().r(M2, FL_DST_EX_POS, 0.4).space().r(M4, D_CORE, 0.4)),
+P("VOX", "Ooh Pad", "A soft 'ooh' with an ensemble around it",
+  "TONE", "OOH", "SPACE", "ENSEMBLE", 60,
+  b.ex(VOICE, 0.8, 0.45, 150, 0.9).voice(OOH, 0.3, 0.0, 1.0).dry(0.85).core(W_BASIC, TRI_, 0.3, 3, 0.15).A(OFF, 0.5, 0.5, 0.0).ens(0.5)
+   .filt(LP12, 7000).amp(60, 1000, 1.0, 900).fx(0, PLATE, 0.3).fxg(0.15).glue(0.4)
+   .tone().r(M2, D_CORE, 0.3).space().r(M4, D_ENS, 0.4)),
+P("VOX", "Vox Shimmer", "A sung voice climbing through a shimmer",
+  "TONE", "SPIRAL", "SPACE", "VOICE", 60,
+  b.ex(VOICE, 0.8, 0.55, 100, 0.9).voice(AAH, 0.3, 0.0, 1.0).dry(0.7).A(SHIMMER, 0.65, 0.6, 0.6, 0.4)
+   .filt(LP12, 10000).amp(20, 1000, 1.0, 900).fx(0, PLATE, 0.3).fxg(0.15).glue(0.35, 0.0, 0.25)
+   .tone().r(M2, A_LVL, 0.4).space().r(M4, D_DRY, 0.3)),
+P("VOX", "Vox Stutter", "A voice with a stutter pattern that rolls into the next bar",
+  "TONE", "STUTTER", "SPACE", "PITCH", 60,
+  b.ex(VOICE, 0.8, 0.55, 40, 0.9).voice(EEH, 0.3, 0.0, 1.0).dry(0.9).A(OFF, 0.5, 0.5, 0.0).core(W_BASIC, SAW_, 0.25, 2, 0.1)
+   .pattern("........66663333", 1.0).gesture(ST_RATE_16, ST_RATE_32, 2, 0.0, 0.85)
+   .filt(LP12, 9000).amp(5, 800, 1.0, 300).fx(0, PLATE, 0.25).fxg(0.12).glue(0.4)
+   .tone().r(M2, D_STMIX, 0.0).space().r(M4, D_PITCH, 0.0)),
+P("VOX", "Reverse Vox", "A voice that swells in backwards and lands on the beat",
+  "TONE", "SWELL", "SPACE", "CORE", 60,
+  b.ex(VOICE, 0.8, 0.55, 60, 0.9).voice(AAH, 0.3, 0.0, 1.0).dry(0.9).A(OFF, 0.5, 0.5, 0.0).core(W_BASIC, SAW_, 0.3, 2, 0.15).swell(1.0, D4, false)
+   .filt(LP12, 9000).amp(5, 800, 1.0, 500).fx(0, PLATE, 0.3).fxg(0.15).glue(0.4)
+   .tone().r(M2, D_SWELL, -0.6).space().r(M4, D_CORE, 0.3)),
+P("VOX", "Crushed Vox", "A voice ground down to a few bits",
+  "TONE", "CRUSH", "SPACE", "RATE", 60,
+  b.ex(VOICE, 0.8, 0.55, 40, 0.9).voice(EEH, 0.3, 0.0, 1.0).dry(0.9).A(OFF, 0.5, 0.5, 0.0).mg(0, MG_CRUSH, { 0.65, 0.3, 0.1, 0.7 }, 0.7)
+   .filt(LP12, 10000).amp(5, 800, 1.0, 300).fx(0, PLATE, 0.2).fxg(0.1).glue(0.45)
+   .tone().r(M2, D_MG1MIX, 0.3).space().r(M4, D_MG1, 0.3)),
+P("VOX", "Vowel Sweep Pad", "A vocal wavetable whose vowel sweeps with the modulation wheel",
+  "TONE", "VOWEL", "SPACE", "ENSEMBLE", 60,
+  b.ex(BURST, 0.0).core(W_VOCAL, 0.2, 0.75, 3, 0.2, 0, 0.4).A(VOWEL, 0.55, 0.6, 0.2, 0.4).ens(0.35).lfo(0, TRI, 0.12).r(L1, D_CPOS, 0.25).r(WHEEL, D_CPOS, 0.6)
+   .filt(LP12, 8000).amp(80, 1000, 1.0, 900).fx(0, PLATE, 0.3).fxg(0.15).glue(0.4)
+   .tone().r(M2, D_CPOS, 0.5).space().r(M4, D_ENS, 0.5)),
+P("VOX", "Whisper Pulse", "A whisper gated into sixteenths",
+  "TONE", "GATE", "SPACE", "AIR", 60,
+  b.ex(VOICE, 0.8, 0.6, 30, 0.9).voice(WHISPER, 0.3, 0.0, 1.0).dry(0.9).A(OFF, 0.5, 0.5, 0.0).core(W_BASIC, SINE_, 0.3)
+   .seq({ 1, -1, 1, 1, -1, 1, -1, 1, 1, -1, 1, 1, -1, 1, -1, 1 }, D16).r(SEQ, D_AMP, 1.0)
+   .filt(LP12, 12000).amp(2, 800, 1.0, 300).fx(0, PLATE, 0.25).fxg(0.12).glue(0.4, 0.0, 0.3)
+   .tone().r(M2, D_AMP, 0.0).space().r(M4, D_COLOR, 0.4)),
+P("VOX", "Vox Freeze", "A choir you can freeze in place: FREEZE holds the fullest moment",
+  "TONE", "SMEAR", "SPACE", "FREEZE", 60,
+  b.ex(VOICE, 0.8, 0.5, 100, 0.9).voice(CHOIR, 0.3, 0.0, 1.0).dry(0.9).A(OFF, 0.5, 0.5, 0.0).mg(0, MG_SPECTRAL, { 0.0, 0.4, 0.5, 0.1 }, 0.7)
+   .filt(LP12, 9000).amp(20, 1000, 1.0, 900).fx(0, PLATE, 0.3).fxg(0.15).glue(0.4)
+   .tone().r(M2, D_MG1MIX, 0.3).space().r(M4, D_MG1, 1.0)),
+P("VOX", "Robot Vox", "A voice through a ring modulator that follows the note",
+  "TONE", "ROBOT", "SPACE", "RATIO", 60,
+  b.ex(VOICE, 0.8, 0.55, 40, 0.9).voice(AAH, 0.3, 0.0, 1.0).dry(0.9).A(OFF, 0.5, 0.5, 0.0).mg(0, MG_RINGMOD, { 0.17, 1.0, 0.3, 0.2 }, 0.6)
+   .filt(LP12, 9000).amp(5, 800, 1.0, 300).fx(0, PLATE, 0.25).fxg(0.12).glue(0.45)
+   .tone().r(M2, D_MG1MIX, 0.4).space().r(M4, D_MG1, 0.35)),
+P("VOX", "Your Voice Raw", "Load your own sung sound (LOAD or drop a file): it plays dry and clear, in tune",
+  "TONE", "FORMANT", "SPACE", "CORE", 60,
+  b.ex(VOICE, 0.8, 0.55, 40, 0.9).voice(USER, 0.3, 0.0, 1.0).dry(0.9).A(OFF, 0.5, 0.5, 0.0).core(W_BASIC, SAW_, 0.2, 2, 0.1)
+   .filt(LP12, 12000).amp(5, 800, 1.0, 400).fx(0, PLATE, 0.25).fxg(0.12).glue(0.4)
+   .tone().r(M2, FL_DST_EX_COLOR, 0.0).space().r(M4, D_CORE, 0.4)),
 };
 #undef P
 
@@ -1014,28 +1555,40 @@ constexpr int kCount = (int) (sizeof kPresets / sizeof kPresets[0]);
 
 // level trims (dB) measured with tools: every preset's loudest 300 ms at macros 0 lands near -13 dBFS
 const double kFlTrim[] = {
-  2.21, 2.74, 4.00, 4.85, 3.26, 5.85, 2.60, 5.44, 2.08, 9.61,
-  4.14, 6.42, 4.43, 2.10, 5.74, 5.08, 4.93, 2.13, 1.89, 3.79,
-  2.12, 4.04, 7.16, 2.26, 4.78, -0.37, 4.45, -7.76, 2.92, 3.63,
-  2.91, 6.01, 6.93, 2.24, 5.13, 5.28, 2.28, 8.90, 4.70, 4.47,
-  5.26, 2.19, 4.86, 4.30, 4.19, 4.51, 2.73, 4.18, 3.85, 6.44,
-  5.08, 2.50, 4.39, 9.89, 4.07, 0.69, 6.33, 1.92, 2.76, 5.15,
-  2.79, 2.34, 4.70, 1.91, 1.43, 2.46, 6.88, 2.33, 3.41, 2.15,
-  1.86, 3.44, 12.09, 2.71, 1.92, 5.06, 1.55, 3.27, 5.34, 3.41,
-  1.18, 1.76, 4.56, 2.77, 1.97, 7.88, 1.34, 2.51, 5.40, 2.06,
-  5.87, 4.54, 4.40, 7.71, 5.64, 5.40, 4.67, 1.77, 4.03, 1.80,
-  7.30, 4.08, 2.18, 2.44, 6.00, 2.74, 3.56, 5.39, 3.26, 3.45,
-  0.96, 2.66, 7.30, -0.54, 2.13, 3.27, 1.50, 4.80, 4.90, 7.62,
-  5.59, 5.46, 3.17, 6.16, 3.51, 5.06, 9.39, 7.78, 8.73, 4.47,
-  4.87, 7.69, 5.50, 6.28, 5.88, 6.66, 7.29, 5.73, 6.39, 7.60,
-  7.91, 6.96, 6.73, 8.66, 4.08, 6.55, 11.15, 7.98, 3.74, 2.45,
-  5.49, 5.00, 4.98, 3.54, 7.35, 3.33, 6.36, 7.61, 8.62, 9.72,
-  10.15,
+  2.69, 2.82, 4.09, 4.85, 5.28, 5.85, 3.43, 5.44, 2.31, 10.53,
+  4.14, 6.42, 4.43, 2.52, 5.74, 5.15, 4.93, 1.95, 2.29, 4.57,
+  2.76, 4.04, 7.45, 4.53, 6.51, 0.52, 4.45, -7.71, 5.35, 4.21,
+  3.54, 6.01, 6.93, 2.51, 5.13, 5.28, 2.62, 8.90, 4.70, 4.47,
+  5.26, 2.50, 4.86, 4.62, 4.19, 4.51, 3.21, 4.84, 5.04, 6.44,
+  5.08, 3.52, 4.39, 9.99, 4.33, 1.40, 3.35, 3.47, 2.92, 5.62,
+  4.28, 2.70, 4.70, 1.97, 2.48, 2.73, 8.11, 2.49, 5.37, 2.44,
+  1.79, 3.67, 13.24, 2.92, 2.60, 5.06, 1.93, 4.26, 5.30, 3.50,
+  1.38, 1.72, 5.06, 2.59, 3.23, 9.42, 1.71, 3.05, 6.34, 2.26,
+  6.15, 4.54, 5.41, 7.71, 6.62, 5.40, 4.67, 1.91, 4.57, 1.97,
+  7.30, 3.53, 2.14, 2.42, 5.85, 2.71, 3.25, 5.25, 3.23, 4.17,
+  1.43, 3.30, 7.30, -0.43, 2.00, 4.06, 3.25, 4.91, 5.36, 7.74,
+  6.12, 6.10, 3.44, 6.42, 3.79, 6.13, 9.92, 8.12, 8.73, 4.69,
+  6.46, 7.62, 6.14, 7.01, 6.25, 6.93, 7.69, 6.78, 6.86, 8.23,
+  8.04, 7.53, 6.79, 9.41, 4.55, 6.55, 11.58, 7.98, 4.42, 5.08,
+  5.66, 6.15, 7.09, 4.43, 7.36, 4.02, 6.69, 7.61, 8.62, 10.93,
+  10.40, 3.27, 0.07, 6.54, 5.81, 9.23, 8.54, 5.43, 3.65, 3.73,
+  4.68, 5.83, 2.81, 1.12, 4.02, 4.03, 10.39, 3.80, 4.85, 7.91,
+  5.35, 3.53, 3.05, 4.01, 3.70, 5.49, 3.05, 3.85, 5.05, 4.34,
+  5.15, 5.86, 3.86, 5.00, 4.72, 6.33, 2.74, 4.07, 5.32, 4.89,
+  6.33, 4.57, 4.00, 2.85, 7.18, 2.27, 6.85, 4.91, 5.58, 5.70,
+  4.15, 3.29, 3.67, 4.21, 2.74, 4.29, -2.79, 3.29, 1.92, 2.74,
+  2.96, 4.41, 6.12, 6.67, 4.97, 4.93, 6.74, 7.86, 5.60, 4.74,
+  6.52, 3.87, 0.88, 6.26, 3.82, 2.67, 7.46, 6.71, 5.74, 1.45,
+  5.03, 5.16, 6.07, 2.45, 6.77, 6.76, 9.29, -3.42, 3.90, 3.79,
+  6.25, 5.61, 4.28, 5.28, 5.47, 5.54, 0.53, 4.22, 8.85, 7.61,
+  6.39,
 };
 const int kFlTrimCount = (int) (sizeof kFlTrim / sizeof kFlTrim[0]);
 
 extern "C" {
 
+// the first preset made for 0.4 (the RAW group); the ones before it get the clarity pass in fl_preset_params
+static const int kFirst04 = [] { for (int i = 0; i < kCount; ++i) if (! std::strcmp(kPresets[i].group, "RAW")) return i; return kCount; }();
 int fl_preset_count(void) { return kCount; }
 const char* fl_preset_name(int i) { return kPresets[clampv(i, 0, kCount - 1)].name; }
 const char* fl_preset_group(int i) { return kPresets[clampv(i, 0, kCount - 1)].group; }
@@ -1057,6 +1610,15 @@ void fl_preset_params(int i, fl_params* p) {
   pr.fn(b);
   // every preset answers a short key press: slow swells come from REVERSE, the engines and SPACE, not from a long AMP attack
   if (std::strcmp(pr.group, "FX") != 0) p->amp.a_ms = std::min(p->amp.a_ms, 120.0);
+  // 0.4 clarity pass on the presets from before 0.4: less SPACE wash, a narrower image and a little more air,
+  // so the note itself stays in front (the 0.4 presets are made that way from the start)
+  if (i < kFirst04) {
+    p->fx_mix *= 0.7;
+    p->fx_width = std::min(p->fx_width, 0.45);
+    p->width = std::min(p->width, 0.5);
+    p->air = std::min(1.0, p->air + 0.1);
+    for (auto& e : p->eng) e.width *= 0.75;
+  }
   p->output_db = out; p->bpm = bpm;
   for (double& m : p->macro) m = 0.0;
   p->fx_freeze = 0; p->st_hold = 0;

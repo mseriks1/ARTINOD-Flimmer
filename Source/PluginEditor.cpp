@@ -783,21 +783,22 @@ void ModPage::resized()
     for (int i = 0; i < FL_LFOS; ++i)
     {
         auto& u = lfo[i];
-        u.box.setBounds (i * 290, 0, 280, 170);
-        u.shape.setBounds (10, 26, 120, 22);
-        u.sync.setBounds (136, 26, 56, 22);
-        u.retrig.setBounds (196, 26, 74, 22);
-        u.div.setBounds (10, 70, 120, 24);
-        u.hz.setBounds (20, 56, 100, 90);
+        u.box.setBounds (i * 196, 0, 190, 170);
+        u.shape.setBounds (8, 26, 104, 22);
+        u.sync.setBounds (118, 26, 64, 22);
+        u.retrig.setBounds (118, 56, 64, 22);
+        u.div.setBounds (8, 76, 104, 24);
+        u.hz.setBounds (10, 56, 100, 90);
     }
-    seq.setBounds (0, 180, 570, getHeight() - 180);
-    matrix.setBounds (580, 0, getWidth() - 580, getHeight());
+    // MOD ENV (owned by the editor) sits at 392..650 on the top row
+    seq.setBounds (0, 180, 650, getHeight() - 180);
+    matrix.setBounds (658, 0, getWidth() - 658, getHeight());
     for (int r = 0; r < FL_ROUTES; ++r)
     {
         const int y = 26 + r * 27;
-        route[r].src.setBounds (10, y, 112, 23);
-        route[r].dst.setBounds (128, y, 196, 23);
-        route[r].amt.setBounds (332, y, matrix.getWidth() - 342, 23);
+        route[r].src.setBounds (8, y, 104, 23);
+        route[r].dst.setBounds (116, y, 172, 23);
+        route[r].amt.setBounds (294, y, matrix.getWidth() - 302, 23);
     }
 }
 
@@ -1391,9 +1392,22 @@ FlimmerEditor::FlimmerEditor (FlimmerProcessor& p)
     canvas.addAndMakeVisible (presetInfo);
 
     for (juce::Component* c : { (juce::Component*) &excite, (juce::Component*) &engA, (juce::Component*) &engB, (juce::Component*) &reverse,
-                                (juce::Component*) &glueBox, (juce::Component*) &filterBox, (juce::Component*) &ampBox, (juce::Component*) &modBox,
+                                (juce::Component*) &glueBox, (juce::Component*) &filterBox, (juce::Component*) &ampBox, (juce::Component*) &coreBox,
                                 (juce::Component*) &playBox, (juce::Component*) &macroBox })
         canvas.addAndMakeVisible (c);
+    modPage.addAndMakeVisible (modBox);   // 0.4: MOD ENV lives on the MODULATION page (it is a modulation source)
+    cwave.attach (proc.apvts, "corewave");
+    cwave.setTooltip ("CORE wave: Basic (sine > triangle > saw > square with SHAPE), Pulse (width), Supersaw, and the other tables");
+    coreBox.addAndMakeVisible (cwave);
+    {
+        const char* ids[7] = { "corelvl", "corepos", "coreuni", "coredet", "coreoct", "corefeed", "drift" };
+        const char* names[7] = { "LEVEL", "SHAPE", "UNISON", "DETUNE", "OCTAVE", "> ENGINES", "DRIFT" };
+        for (int i = 0; i < 7; ++i) { ck[i].attach (proc.apvts, ids[i], names[i], flc::amber); coreBox.addAndMakeVisible (ck[i]); }
+        ck[0].slider.setTooltip ("CORE: a raw oscillator layer at the note, next to the exciter and the engines (0 = off). The fat, clear base of a sound");
+        ck[1].slider.setTooltip ("The wave's shape (wavetable position)");
+        ck[5].slider.setTooltip ("How much CORE also plays the engines: the engines ring with the oscillator instead of only the exciter");
+        ck[6].slider.setTooltip ("Analog drift: every note wanders slowly, up to about 12 cents (CORE and the engines)");
+    }
 
     volume.attach (proc.apvts, fl::id::volume, "LEVEL", flc::accent);
     volume.slider.setTooltip ("The preset's own level (every preset sets it)");
@@ -1401,13 +1415,14 @@ FlimmerEditor::FlimmerEditor (FlimmerProcessor& p)
     output.slider.setTooltip ("Your output level (presets do not change it)");
     for (auto* k : { &volume, &output }) playBox.addAndMakeVisible (k);
     {
-        const char* ids[4] = { "glue", "body", "air", "width" };
-        const char* names[4] = { "GLUE", "BODY", "AIR", "WIDTH" };
-        for (int i = 0; i < 4; ++i) { gk[i].attach (proc.apvts, ids[i], names[i], flc::violet.brighter (0.2f)); glueBox.addAndMakeVisible (gk[i]); }
+        const char* ids[5] = { "glue", "body", "air", "width", "ensemble" };
+        const char* names[5] = { "GLUE", "BODY", "AIR", "WIDTH", "ENSEMBLE" };
+        for (int i = 0; i < 5; ++i) { gk[i].attach (proc.apvts, ids[i], names[i], flc::violet.brighter (0.2f)); glueBox.addAndMakeVisible (gk[i]); }
         gk[0].slider.setTooltip ("Glue: gentle compression and saturation on the whole sound (fuller, more even)");
         gk[1].slider.setTooltip ("Body: low shelf (about 140 Hz)");
         gk[2].slider.setTooltip ("Air: high shelf (about 9 kHz)");
         gk[3].slider.setTooltip ("Stereo width (100 % = as it is)");
+        gk[4].slider.setTooltip ("Ensemble: a three-voice chorus on the whole sound, thicker and wider (the dry stays in the middle)");
     }
 
     ftype.attach (proc.apvts, "ftype");
@@ -1580,15 +1595,16 @@ void FlimmerEditor::resized()
     reverse.setBounds (1134, yA, 254, hA);
 
     const int yB = 308, hB = 140;
-    filterBox.setBounds (12, yB, 470, hB);
+    coreBox.setBounds (12, yB, 396, hB);
+    cwave.setBounds (62, 3, 120, 20);
+    for (int i = 0; i < 7; ++i) ck[i].setBounds (4 + i * 55, 26, 55, 110);
+    filterBox.setBounds (414, yB, 366, hB);
     ftype.setBounds (60, 3, 90, 20);
-    for (int i = 0; i < 6; ++i) fk[i].setBounds (8 + i * 76, 26, 76, 110);
-    ampBox.setBounds (488, yB, 330, hB);
-    for (int i = 0; i < 5; ++i) ak[i].setBounds (6 + i * 64, 26, 64, 110);
-    modBox.setBounds (824, yB, 262, hB);
-    for (int i = 0; i < 4; ++i) mk[i].setBounds (6 + i * 63, 26, 63, 110);
-    glueBox.setBounds (1092, yB, 296, hB);
-    for (int i = 0; i < 4; ++i) gk[i].setBounds (6 + i * 71, 26, 71, 110);
+    for (int i = 0; i < 6; ++i) fk[i].setBounds (3 + i * 60, 26, 60, 110);
+    ampBox.setBounds (786, yB, 290, hB);
+    for (int i = 0; i < 5; ++i) ak[i].setBounds (3 + i * 57, 26, 57, 110);
+    glueBox.setBounds (1082, yB, 306, hB);
+    for (int i = 0; i < 5; ++i) gk[i].setBounds (3 + i * 60, 26, 60, 110);
 
     const int yC = 456;
     macroBox.setBounds (12, yC, 150, 398);
@@ -1600,6 +1616,8 @@ void FlimmerEditor::resized()
     for (int i = 0; i < 4; ++i) tabs[i].setBounds (168 + i * 130, yC, 124, 26);
     const juce::Rectangle<int> pageArea (168, yC + 32, 1060, 366);
     modPage.setBounds (pageArea);
+    modBox.setBounds (392, 0, 258, 170);
+    for (int i = 0; i < 4; ++i) mk[i].setBounds (4 + i * 62, 26, 62, 140);
     stutterPage.setBounds (pageArea);
     fxPage.setBounds (pageArea);
     manglePage.setBounds (pageArea);

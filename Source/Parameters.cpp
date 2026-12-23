@@ -230,6 +230,19 @@ std::vector<Spec> build()
         B.b ("mgon", "Mangle On", G_(p.mg_on), S_(p.mg_on, x > 0.5 ? 1 : 0));
     }
     for (size_t i = v3; i < B.v.size(); ++i) B.v[i].version = 3;
+
+    // ---- 0.4.0 (ParameterID version 4), appended: CORE, DRIFT, ENSEMBLE
+    const size_t v4 = B.v.size();
+    B.f ("corelvl", "Core Level", 0.f, 1.f, G_(p.core_level), S_(p.core_level, x), pct);
+    B.c ("corewave", "Core Wave", waves, G_(p.core_wave), S_(p.core_wave, I_(x)));
+    B.f ("corepos", "Core Shape", 0.f, 1.f, G_(p.core_pos), S_(p.core_pos, x), pct);
+    B.i ("coreuni", "Core Unison", 1, 7, G_(p.core_unison), S_(p.core_unison, I_(x)), [] (float v) { return juce::String (juce::roundToInt (v)) + " v"; });
+    B.f ("coredet", "Core Detune", 0.f, 1.f, G_(p.core_detune), S_(p.core_detune, x), [] (float v) { return juce::String (juce::roundToInt (v * 50.f)) + " ct"; });
+    B.i ("coreoct", "Core Octave", -2, 2, G_(p.core_octave), S_(p.core_octave, I_(x)), oct);
+    B.f ("corefeed", "Core > Engines", 0.f, 1.f, G_(p.core_feed), S_(p.core_feed, x), pct);
+    B.f ("drift", "Drift", 0.f, 1.f, G_(p.drift), S_(p.drift, x), [] (float v) { return juce::String (juce::roundToInt (v * 12.f)) + " ct"; });
+    B.f ("ensemble", "Ensemble", 0.f, 1.f, G_(p.ensemble), S_(p.ensemble, x), pct);
+    for (size_t i = v4; i < B.v.size(); ++i) B.v[i].version = 4;
     return B.v;
 }
 }

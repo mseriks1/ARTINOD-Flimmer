@@ -375,7 +375,10 @@ private:
             macroBox { "MACROS", flc::violet };
     Knob volume, output;
     Combo ftype, play;
-    Knob fk[6], ak[5], mk[4], pk[4], gk[4];
+    Knob fk[6], ak[5], mk[4], pk[4], gk[5];
+    Section coreBox { "CORE", flc::amber };
+    Combo cwave;
+    Knob ck[7];       // LEVEL SHAPE UNISON DETUNE OCTAVE > ENGINES DRIFT
     Knob macros[FL_MACROS];
     juce::Label macroNames[FL_MACROS];
 

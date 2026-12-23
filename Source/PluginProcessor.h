@@ -76,7 +76,7 @@ public:
     int presetSerial() const { return presetChanges.load(); }
 
     juce::AudioProcessorValueTreeState apvts;
-    static constexpr int stateVersion = 3;   // 2 = FLIMMER 0.2 (the new engine), 3 = 0.3 (LOOP and MANGLE)
+    static constexpr int stateVersion = 4;   // 2 = FLIMMER 0.2 (the new engine), 3 = 0.3 (LOOP and MANGLE), 4 = 0.4 (CORE)
 
 private:
     fl_core* core = nullptr;

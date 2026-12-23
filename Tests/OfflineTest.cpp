@@ -250,11 +250,60 @@ int main (int argc, char** argv)
         FlimmerProcessor b;
         setup (b, fs, 512, 2);
         auto mangled = [] (FlimmerProcessor& q) { return param (q, fl::id::mgType (0)) + param (q, fl::id::mgType (1)) + param (q, fl::id::mgType (2)); };
-        b.setCurrentProgram (fl_preset_count() - 1);   // the last preset has MANGLE in all three places
-        CHECK (mangled (b) > 0.f, "the last preset uses MANGLE");
+        int lastMangle = 0;
+        for (int i = 0; i < fl_preset_count(); ++i) if (juce::String (fl_preset_group (i)) == "MANGLE") lastMangle = i;
+        b.setCurrentProgram (lastMangle);   // the last MANGLE preset has MANGLE in all three places
+        CHECK (mangled (b) > 0.f, "the last MANGLE preset uses MANGLE");
         b.setStateInformation (old.getData(), (int) old.getSize());
         CHECK (std::abs (param (b, "fcut") - 1234.f) < 1.f && mangled (b) == 0.f && param (b, fl::id::exloop) == 0.f,
                "0.2 session: its own settings, MANGLE empty, loop at its default");
+    }
+
+    // ---- a FLIMMER 0.3 session (no CORE, DRIFT or ENSEMBLE) keeps its sound: CORE off, no drift, no ensemble
+    {
+        FlimmerProcessor a;
+        a.setCurrentProgram (7);
+        setP (a, "fcut", 2345.f);
+        juce::MemoryBlock mb;
+        a.getStateInformation (mb);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+        xml->setAttribute ("stateVersion", 3);
+        for (auto& sp : fl::specs())
+            if (sp.version >= 4)
+                if (auto* prm = xml->getChildByAttribute ("id", sp.id)) xml->removeChildElement (prm, true);
+        juce::MemoryBlock old;
+        juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        FlimmerProcessor b;
+        setup (b, fs, 512, 2);
+        int firstRaw = 0;
+        for (int i = fl_preset_count() - 1; i >= 0; --i) if (juce::String (fl_preset_group (i)) == "RAW") firstRaw = i;
+        b.setCurrentProgram (firstRaw);
+        CHECK (param (b, "corelvl") > 0.f && param (b, "drift") > 0.f, "a RAW preset uses CORE and DRIFT");
+        b.setStateInformation (old.getData(), (int) old.getSize());
+        CHECK (std::abs (param (b, "fcut") - 2345.f) < 1.f && param (b, "corelvl") == 0.f && param (b, "drift") == 0.f && param (b, "ensemble") == 0.f,
+               "0.3 session: its own settings, CORE, DRIFT and ENSEMBLE off");
+        CHECK (fl::find ("corelvl") != nullptr && fl::find ("corelvl")->version == 4 && fl::find ("ensemble") != nullptr && fl::find ("ensemble")->version == 4,
+               "0.4 parameters (version 4)");
+    }
+
+    // ---- every 0.4 preset (RAW, HEAVY BASS, PULSE, REV, VOX) plays through the plugin
+    {
+        fl_loops_wait();
+        FlimmerProcessor p;
+        setup (p, fs, 512, 2);
+        int bad = 0, n = 0;
+        for (int i = 0; i < fl_preset_count(); ++i)
+        {
+            const juce::String g (fl_preset_group (i));
+            if (g != "RAW" && g != "HEAVY BASS" && g != "PULSE" && g != "REV" && g != "VOX") continue;
+            ++n;
+            p.setCurrentProgram (i);
+            FakeHead head;
+            auto x = play (p, head, { fl_preset_test_note (i) }, 48000, 36000, 512);
+            if (! (rms (x, 4800, 36000) > 0.003)) { ++bad; std::printf ("  %s is quiet\n", fl_preset_name (i)); }
+        }
+        std::printf ("  %d new 0.4 presets, %d quiet\n", n, bad);
+        CHECK (n >= 100 && bad == 0, "the 0.4 presets play");
     }
 
     // ---- LOOP and MANGLE through the plugin: every LOOPS / BACKWARDS / MANGLE preset plays
@@ -385,7 +434,7 @@ int main (int argc, char** argv)
                     png.writeImageToStream (img, os);
                 };
                 auto firstOf = [] (const char* g) { for (int i = 0; i < fl_preset_count(); ++i) if (juce::String (fl_preset_group (i)) == g) return i; return 0; };
-                for (int preset : { 0, firstOf ("ROOMS") + 8, firstOf ("BACKWARDS") })
+                for (int preset : { 0, firstOf ("RAW") + 3, firstOf ("HEAVY BASS"), firstOf ("BACKWARDS") })
                 {
                     p.setCurrentProgram (preset);
                     setP (p, fl::id::macro (1), 0.4f);
@@ -400,6 +449,9 @@ int main (int argc, char** argv)
                     shot ("flimmer-preset-" + juce::String (preset) + ".png");
                     p.keyboardState.allNotesOff (1);
                 }
+                e->showPage (0);
+                p.setCurrentProgram (firstOf ("PULSE") + 2);
+                shot ("flimmer-modulation.png");
                 e->showPage (2);
                 p.setCurrentProgram (firstOf ("RHYTHM"));
                 shot ("flimmer-stutter.png");

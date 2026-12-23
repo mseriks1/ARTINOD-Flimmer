@@ -580,12 +580,12 @@ void FlimmerProcessor::setStateInformation (const void* data, int size)
     else if (! sampleData.empty()) clearSample();
     for (auto* k : { "sample", "sampleRate", "sampleName" }) tree.removeProperty (k, nullptr);
     if (oldEngine) { setCurrentProgram (0); return; }
-    // a 0.2 session has no LOOP or MANGLE settings: they start from their defaults (not from what this instance had)
-    if ((int) tree.getProperty ("stateVersion", 2) < 3)
+    // an older session lacks the newer parameters (0.3: LOOP, MANGLE; 0.4: CORE, DRIFT, ENSEMBLE): they start from their defaults
+    if (const int sv = (int) tree.getProperty ("stateVersion", 2); sv < stateVersion)
     {
         fl_params d; fl_default_params (&d);
         for (auto& sp : fl::specs())
-            if (sp.version >= 3 && ! tree.getChildWithProperty ("id", sp.id).isValid())
+            if (sp.version > sv && ! tree.getChildWithProperty ("id", sp.id).isValid())
             {
                 juce::ValueTree child ("PARAM");
                 child.setProperty ("id", sp.id, nullptr);

@@ -37,7 +37,7 @@
 extern "C" {
 #endif
 
-#define FL_VERSION "0.3.0"
+#define FL_VERSION "0.4.0"
 #define FL_MAX_VOICES 16
 #define FL_ENGINES 2
 #define FL_MACROS 4
@@ -114,6 +114,7 @@ enum fl_dst {
   FL_DST_FX1_P1, FL_DST_FX1_MIX, FL_DST_FX2_P1, FL_DST_FX2_MIX, FL_DST_FX3_P1, FL_DST_FX3_MIX, FL_DST_FX4_P1, FL_DST_FX4_MIX,
   FL_DST_GLUE,
   FL_DST_MG1_P1, FL_DST_MG1_MIX, FL_DST_MG2_P1, FL_DST_MG2_MIX, FL_DST_MG3_P1, FL_DST_MG3_MIX,   // 0.3: MANGLE
+  FL_DST_CORE_LEVEL, FL_DST_CORE_POS, FL_DST_CORE_DETUNE, FL_DST_ENSEMBLE,                        // 0.4: CORE
   FL_DST_COUNT
 };
 
@@ -224,6 +225,16 @@ typedef struct fl_params {
   double output_db;    // -24..12 (the user's level; presets keep it)
   double volume_db;    // -24..18 (the preset's own level)
   double bpm;          // used without host tempo
+  // CORE (0.4): a raw oscillator layer per note, next to the exciter and the engines (through TONE and AMP)
+  double core_level;   // 0..1 (0 = off)
+  int core_wave;       // fl_wave
+  double core_pos;     // 0..1 wavetable position
+  int core_unison;     // 1..7
+  double core_detune;  // 0..1 (up to 50 cents spread)
+  int core_octave;     // -2..2
+  double core_feed;    // 0..1 how much CORE also plays the engines
+  double drift;        // 0..1 analog pitch drift per note (up to about +-12 cents, slow)
+  double ensemble;     // 0..1 a three-voice ensemble on the sum (before MANGLE): thicker and wider
 } fl_params;
 
 typedef struct fl_transport { double bpm; double ppq; int playing; int has_position; } fl_transport;

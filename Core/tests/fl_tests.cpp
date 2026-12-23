@@ -457,6 +457,114 @@ int main()
         auto o2 = run (c, p, { 60 }, 0.5, 0.1);
         CHECK (finite (o2) && db (loudest (o2)) > -30.0, "after clear it still plays");
     }
+    // ---- 0.4 CORE: a raw oscillator at the note, next to the exciter and the engines
+    {
+        auto coreOnly = [] (double lvl) {
+            fl_params p = clean();
+            p.ex_level = 0.0; p.eng[0].type = FL_E_OFF;
+            p.core_level = lvl; p.core_wave = FL_W_BASIC; p.core_pos = 0.0; p.core_unison = 1;
+            p.width = 0.5;   // WIDTH 100 % (clean() makes it mono)
+            return p;
+        };
+        auto width = [] (const Out& o, double a, double b) {
+            double sE = 0, mE = 0;
+            for (size_t i = (size_t) (a * FS); i < (size_t) (b * FS) && i < o.L.size(); ++i) { const double m = 0.5 * (o.L[i] + o.R[i]), d = 0.5 * (o.L[i] - o.R[i]); sE += d * d; mE += m * m; }
+            return std::sqrt (sE / (mE + 1e-12));
+        };
+        fl_params p = coreOnly (0.8);
+        auto o = run (c, p, { 57 }, 1.0, 0.2);
+        CHECK (finite (o) && db (loudest (o)) > -30.0, "CORE alone plays: %.1f dB", db (loudest (o)));
+        CHECK (std::abs (cents (pitchAt (o, 0.4), 220.0)) < 10.0, "CORE plays the note: %.1f ct", cents (pitchAt (o, 0.4), 220.0));
+        p.core_octave = -1;
+        auto o2 = run (c, p, { 57 }, 1.0, 0.2);
+        CHECK (std::abs (cents (pitchAt (o2, 0.4), 110.0)) < 10.0, "CORE octave -1: %.1f ct", cents (pitchAt (o2, 0.4), 110.0));
+        CHECK (width (o, 0.2, 0.9) < 0.02, "one CORE voice is in the middle (%.3f)", width (o, 0.2, 0.9));
+        p.core_octave = 0; p.core_unison = 5; p.core_detune = 0.4; p.core_pos = 0.67;
+        auto o3 = run (c, p, { 57 }, 1.0, 0.2);
+        CHECK (finite (o3) && width (o3, 0.2, 0.9) > 0.1 && db (loudest (o3)) > -30.0, "CORE unison is wide (%.2f) and plays", width (o3, 0.2, 0.9));
+        CHECK (peak (o3) <= 1.0, "CORE unison stays under full scale");
+        // every CORE wave plays, at every position, without blowing up
+        bool allOk = true;
+        for (int w = 0; w < FL_W_COUNT; ++w)
+            for (double pos : { 0.0, 0.5, 1.0 })
+            {
+                fl_params q = coreOnly (1.0); q.core_wave = w; q.core_pos = pos; q.core_unison = 7; q.core_detune = 1.0; q.core_octave = -2;
+                auto ow = run (c, q, { 60 }, 0.4, 0.1);
+                const double l = db (loudest (ow));
+                if (! finite (ow) || l < -45.0 || peak (ow) > 1.0) { allOk = false; std::printf ("  wave %d pos %.1f: %.1f dB\n", w, pos, l); }
+            }
+        CHECK (allOk, "every CORE wave plays at every shape, 7 voices, octave -2");
+        // CORE level 0 is exactly the patch without CORE: old sessions sound the same
+        fl_params a0 = clean (FL_EX_WAVE), a1 = clean (FL_EX_WAVE);   // WAVE: no noise, so two runs are identical
+        a1.core_wave = FL_W_SUPERSAW; a1.core_unison = 7; a1.core_feed = 1.0; a1.core_level = 0.0;
+        auto r0 = run (c, a0, { 60 }, 0.5, 0.2), r1 = run (c, a1, { 60 }, 0.5, 0.2);
+        double diff = 0; for (size_t i = 0; i < r0.L.size(); ++i) diff = std::max (diff, (double) std::abs (r0.L[i] - r1.L[i]));
+        CHECK (diff < 1e-6, "CORE at 0 changes nothing (%.2g)", diff);
+        // > ENGINES: with no exciter, CORE alone makes the engine ring
+        fl_params f = clean (FL_EX_BURST, FL_E_COMB);
+        f.ex_level = 0.0; f.core_level = 0.4; f.core_wave = FL_W_BASIC; f.core_pos = 0.67;
+        fl_params f0 = f; f0.eng[0].type = FL_E_OFF;
+        f.core_feed = 1.0; f0.core_feed = 1.0;
+        auto e1 = run (c, f, { 48 }, 0.8, 0.2), e0 = run (c, f0, { 48 }, 0.8, 0.2);
+        double d2 = 0; for (size_t i = 0; i < e1.L.size(); ++i) { const double x = e1.L[i] - e0.L[i]; d2 += x * x; }
+        d2 = std::sqrt (d2 / (double) e1.L.size());
+        CHECK (finite (e1) && db (d2) > -40.0, "CORE plays the engine (%.1f dB of engine)", db (d2));
+        f.core_feed = 0.0; f0.core_feed = 0.0;
+        auto g1 = run (c, f, { 48 }, 0.8, 0.2), g0 = run (c, f0, { 48 }, 0.8, 0.2);
+        double d3 = 0; for (size_t i = 0; i < g1.L.size(); ++i) d3 = std::max (d3, (double) std::abs (g1.L[i] - g0.L[i]));
+        CHECK (d3 < 1e-4, "with > ENGINES at 0 the engine does not hear CORE (%.2g)", d3);
+        // CORE level from the matrix
+        fl_params m = coreOnly (0.0);
+        m.route[0] = { FL_SRC_MACRO1, FL_DST_CORE_LEVEL, 0.8 }; m.macro[0] = 1.0;
+        auto om = run (c, m, { 60 }, 0.6, 0.1);
+        CHECK (db (loudest (om)) > -35.0, "a macro can bring CORE in: %.1f dB", db (loudest (om)));
+    }
+    // ---- 0.4 DRIFT: notes wander a little, never far
+    {
+        fl_params p = clean();
+        p.ex_level = 0.0; p.eng[0].type = FL_E_OFF; p.core_level = 0.8; p.core_wave = FL_W_BASIC; p.core_pos = 0.0;
+        auto steady = run (c, p, { 57 }, 4.0, 0.1);
+        p.drift = 1.0;
+        auto wand = run (c, p, { 57 }, 4.0, 0.1);
+        double lo = 1e9, hi = -1e9, slo = 1e9, shi = -1e9;
+        for (double t = 0.3; t < 3.8; t += 0.25)
+        {
+            const double cw = cents (pitchAt (wand, t), 220.0), cs = cents (pitchAt (steady, t), 220.0);
+            lo = std::min (lo, cw); hi = std::max (hi, cw); slo = std::min (slo, cs); shi = std::max (shi, cs);
+        }
+        CHECK (shi - slo < 1.0, "no drift: steady (%.2f ct)", shi - slo);
+        CHECK (hi - lo > 1.5 && lo > -16.0 && hi < 16.0, "drift wanders %.1f..%.1f ct", lo, hi);
+    }
+    // ---- 0.4 ENSEMBLE: wider and thicker, the dry stays in the middle, the level about the same
+    {
+        fl_params p = clean();
+        p.ex_level = 0.0; p.eng[0].type = FL_E_OFF; p.core_level = 0.8; p.core_wave = FL_W_BASIC; p.core_pos = 0.67; p.width = 0.5;
+        auto o0 = run (c, p, { 57 }, 1.0, 0.2);
+        p.ensemble = 1.0;
+        auto o1 = run (c, p, { 57 }, 1.0, 0.2);
+        double sE = 0, mE = 0;
+        for (size_t i = (size_t) (0.2 * FS); i < (size_t) (0.9 * FS); ++i) { const double m = 0.5 * (o1.L[i] + o1.R[i]), d = 0.5 * (o1.L[i] - o1.R[i]); sE += d * d; mE += m * m; }
+        const double w = std::sqrt (sE / (mE + 1e-12));
+        CHECK (finite (o1) && w > 0.15 && w < 1.0, "ENSEMBLE widens (%.2f)", w);
+        const double dl = db (loudest (o1)) - db (loudest (o0));
+        CHECK (std::abs (dl) < 4.5, "ENSEMBLE keeps the level (%.1f dB)", dl);
+        p.route[0] = { FL_SRC_MACRO1, FL_DST_ENSEMBLE, -1.0 }; p.macro[0] = 1.0;
+        auto o2 = run (c, p, { 57 }, 1.0, 0.2);
+        double s2 = 0, m2 = 0;
+        for (size_t i = (size_t) (0.2 * FS); i < (size_t) (0.9 * FS); ++i) { const double m = 0.5 * (o2.L[i] + o2.R[i]), d = 0.5 * (o2.L[i] - o2.R[i]); s2 += d * d; m2 += m * m; }
+        CHECK (std::sqrt (s2 / (m2 + 1e-12)) < 0.05, "a macro can turn ENSEMBLE off");
+    }
+    // ---- 0.4: the clarity pass keeps the old presets narrower than before, and the new groups exist
+    {
+        int raw = 0, heavy = 0, pulse = 0, rev = 0, vox = 0;
+        for (int i = 0; i < fl_preset_count(); ++i)
+        {
+            const std::string g = fl_preset_group (i);
+            raw += g == "RAW"; heavy += g == "HEAVY BASS"; pulse += g == "PULSE"; rev += g == "REV"; vox += g == "VOX";
+        }
+        CHECK (raw >= 20 && heavy >= 20 && pulse >= 20 && rev >= 20 && vox >= 20, "0.4 groups: %d %d %d %d %d", raw, heavy, pulse, rev, vox);
+        CHECK (fl_preset_count() >= 260, "%d presets", fl_preset_count());
+    }
     // ---- 44.1 and 96 kHz
     for (double fs2 : { 44100.0, 96000.0 })
     {

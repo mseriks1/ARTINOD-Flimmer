@@ -724,6 +724,11 @@ struct fl_core {
     double srcPos = 0.0, nextGrain = 0.0, gRate = 1.0, gPeriodOut = 100.0, gPosMod = 0.0, gFormant = 1.0;
     bool gDone = false;
     double exLevel = 1.0, exColor = 0.5, exDry = 0.0, exSustain = 0.0;
+    // CORE
+    double cph[kMaxUnison] {}, cinc[kMaxUnison] {}, cpanL[kMaxUnison] {}, cpanR[kMaxUnison] {};
+    int cmip = 0, cf0 = 0, cuni = 1; double cfr = 0.0, coreLvl = 0.0, coreFeed = 0.0;
+    // drift: a slow random walk per note (semitones)
+    double driftV = 0.0, driftT = 0.0, driftNext = 0.0;
     // LOOP: a timeline (in loop samples, always counting up) mapped to a read position by the direction,
     // read by two Hann grains (SYNC: at the note's pitch while the timeline keeps the tempo; TAPE: at the timeline's speed)
     const float* lpL = nullptr; const float* lpR = nullptr; long lpN = 0;
@@ -760,6 +765,8 @@ struct fl_core {
   mg_core* mg = nullptr;
   mg_slot mgSlots[MG_SLOTS] {};
   std::vector<float> busL, busR, stL, stR, fxL, fxR;
+  // ENSEMBLE: three modulated delay taps per side (a string-machine style chorus), 40 ms of memory
+  std::vector<float> ensBuf[2]; int ensW = 0; double ensPh = 0.0, ensPh2 = 0.0, ensMix = 0.0;
   double outGain = 1.0, outTarget = 1.0;
   double peak = 0.0;
   int stStep = -1, stActive = 0;
@@ -890,6 +897,9 @@ struct fl_core {
       vo.cutS = -1.0;
       vo.exLp = vo.exHp = 0.0;
       for (int u = 0; u < kMaxUnison; ++u) { vo.noise = vo.noise * 1664525u + 1013904223u; vo.wph[u] = u == 0 ? 0.0 : (double) (vo.noise >> 8) / 16777216.0; }
+      for (int u = 0; u < kMaxUnison; ++u) { vo.noise = vo.noise * 1664525u + 1013904223u; vo.cph[u] = u == 0 ? 0.0 : (double) (vo.noise >> 8) / 16777216.0; }
+      vo.noise = vo.noise * 1664525u + 1013904223u;
+      vo.driftV = vo.driftT = ((double) (vo.noise >> 8) / 16777216.0 * 2.0 - 1.0) * 0.06; vo.driftNext = 0.0;
       vo.subPh = 0.0;
       vo.bowPh = 0.0;
       for (auto& g : vo.gr) g.on = false;
@@ -1178,7 +1188,11 @@ struct fl_core {
     std::memcpy(vo.modDst, d, sizeof d);
     vo.pitch += (vo.target - vo.pitch) * vo.glideK;
     const double bendSt = bend * clampv(P.bend_range, 0, 24);
-    const double basePitch = vo.pitch + bendSt + d[FL_DST_PITCH] * 24.0;
+    // DRIFT: every note wanders a little, like an analog oscillator
+    vo.driftNext -= dt;
+    if (vo.driftNext <= 0.0) { vo.driftT = (rnd01(vo) * 2.0 - 1.0) * 0.12; vo.driftNext = 0.25 + 0.9 * rnd01(vo); }
+    vo.driftV += (vo.driftT - vo.driftV) * std::min(1.0, dt * 2.5);
+    const double basePitch = vo.pitch + bendSt + d[FL_DST_PITCH] * 24.0 + vo.driftV * clampv(fin(P.drift, 0.0), 0.0, 1.0);
     // exciter
     vo.exLevel = clampv(fin(P.ex_level, 0.8) + d[FL_DST_EX_LEVEL], 0.0, 1.0);
     vo.exColor = clampv(fin(P.ex_color, 0.5) + d[FL_DST_EX_COLOR], 0.0, 1.0);
@@ -1216,6 +1230,32 @@ struct fl_core {
     if (P.ex_type == FL_EX_LOOP) {
       vo.gPosMod = d[FL_DST_EX_POS];
       loopControl(vo, basePitch);
+    }
+    // CORE
+    vo.coreLvl = clampv(fin(P.core_level, 0.0) + d[FL_DST_CORE_LEVEL], 0.0, 1.0);
+    vo.coreFeed = clampv(fin(P.core_feed, 0.0), 0.0, 1.0);
+    if (vo.coreLvl > 0.0) {
+      const double cf = clampv(midiHz(basePitch + 12.0 * clampv(P.core_octave, -2, 2)), kMinHz, fs * 0.45);
+      const int uni = clampv(P.core_unison, 1, kMaxUnison);
+      vo.cuni = uni;
+      const double det = clampv(fin(P.core_detune, 0.2) + d[FL_DST_CORE_DETUNE], 0.0, 1.0) * 50.0;
+      const double norm = 1.0 / std::sqrt((double) uni);
+      double maxInc = 0.0;
+      for (int u = 0; u < uni; ++u) {
+        const double xx = uni == 1 ? 0.0 : (2.0 * u / (uni - 1) - 1.0);
+        vo.cinc[u] = cf * std::pow(2.0, det * 0.5 * xx / 1200.0) / fs;
+        maxInc = std::max(maxInc, vo.cinc[u]);
+        const double pan = clampv(xx * 0.7, -1.0, 1.0);
+        vo.cpanL[u] = norm * std::cos((pan + 1.0) * kPi * 0.25) * 1.41421356;
+        vo.cpanR[u] = norm * std::sin((pan + 1.0) * kPi * 0.25) * 1.41421356;
+      }
+      const double hmax = 0.5 / std::max(1e-9, maxInc);
+      int mm = 0;
+      while (mm < kMips - 1 && (double) (kHarm >> mm) > hmax) ++mm;
+      vo.cmip = mm;
+      const double pos = clampv(fin(P.core_pos, 0.0) + d[FL_DST_CORE_POS], 0.0, 1.0) * (FL_FRAMES - 1);
+      vo.cf0 = std::min(FL_FRAMES - 2, (int) pos);
+      vo.cfr = pos - vo.cf0;
     }
     if (P.ex_type == FL_EX_VOICE || P.ex_type == FL_EX_GRAINS) {
       vo.gPosMod = d[FL_DST_EX_POS];
@@ -1611,7 +1651,27 @@ struct fl_core {
           }
         }
         double dl = 0.0, dr = 0.0;
-        const double x = exciter(vo, dl, dr, s, sn, speed) * vo.exLevel;
+        double x = exciter(vo, dl, dr, s, sn, speed) * vo.exLevel;
+        // CORE: a raw band-limited oscillator stack at the note
+        double cl = 0.0, cr = 0.0;
+        if (vo.coreLvl > 0.0) {
+          const WaveBank& wb = *bank;
+          const int w = clampv(P.core_wave, 0, FL_W_COUNT - 1);
+          const float* ta = wb.table(w, vo.cf0, vo.cmip);
+          const float* tb = wb.table(w, vo.cf0 + 1, vo.cmip);
+          for (int u = 0; u < vo.cuni; ++u) {
+            double& ph = vo.cph[u];
+            const double pp = ph * kTable;
+            const int idx = (int) pp; const double t = pp - idx;
+            const double sa = ta[idx] + (ta[idx + 1] - ta[idx]) * t;
+            const double sb = tb[idx] + (tb[idx + 1] - tb[idx]) * t;
+            const double y = sa + (sb - sa) * vo.cfr;
+            cl += y * vo.cpanL[u]; cr += y * vo.cpanR[u];
+            ph += vo.cinc[u]; if (ph >= 1.0) ph -= 1.0;
+          }
+          cl *= vo.coreLvl * 0.55; cr *= vo.coreLvl * 0.55;
+          x += (cl + cr) * 0.5 * vo.coreFeed * 0.8;
+        }
         double el = 0.0, er = 0.0;
         if (serial) {
           double al = 0.0, ar = 0.0;
@@ -1622,7 +1682,7 @@ struct fl_core {
           runEngine(vo.e[0], x, el, er);
           runEngine(vo.e[1], x, el, er);
         }
-        double sl = el + dl * vo.exDry * 0.6, sr = er + dr * vo.exDry * 0.6;
+        double sl = el + dl * vo.exDry * 0.6 + cl, sr = er + dr * vo.exDry * 0.6 + cr;
         sl *= swellG; sr *= swellG;
         // filter
         double outL, outR;
@@ -1788,6 +1848,36 @@ struct fl_core {
       updateGlobal(m);
       for (auto& vo : v) if (vo.active) renderVoice(vo, L, R, m);
       setFx();
+      // ENSEMBLE
+      {
+        const double target = clampv(fin(P.ensemble, 0.0) + globalDst[FL_DST_ENSEMBLE], 0.0, 1.0);
+        if (target > 0.0 || ensMix > 1e-4) {
+          const int N = (int) ensBuf[0].size();
+          const double slow = 0.55 / fs, fast = 5.8 / fs;
+          for (int i = 0; i < m; ++i) {
+            ensMix += (target - ensMix) * 0.002;
+            ensBuf[0][(size_t) ensW] = L[i]; ensBuf[1][(size_t) ensW] = R[i];
+            double wet[2] = { 0.0, 0.0 };
+            for (int c = 0; c < 2; ++c)
+              for (int k = 0; k < 3; ++k) {
+                const double ph = kTwoPi * (k / 3.0 + c * (1.0 / 6.0));
+                const double dms = 9.0 + 3.2 * std::sin(kTwoPi * ensPh + ph) + 0.35 * std::sin(kTwoPi * ensPh2 + ph * 1.7);
+                double pos = ensW - dms * 0.001 * fs;
+                while (pos < 0) pos += N;
+                const int i0 = (int) pos; const double fr = pos - i0;
+                const int i1 = i0 + 1 < N ? i0 + 1 : 0;
+                wet[c] += ensBuf[c][(size_t) i0] + (ensBuf[c][(size_t) i1] - ensBuf[c][(size_t) i0]) * fr;
+              }
+            ensPh += slow; if (ensPh >= 1.0) ensPh -= 1.0;
+            ensPh2 += fast; if (ensPh2 >= 1.0) ensPh2 -= 1.0;
+            if (++ensW >= N) ensW = 0;
+            const double e = ensMix;
+            // the dry stays in the middle and in full; the ensemble adds around it (about +2 dB at 100 %)
+            L[i] = (float) (L[i] * (1.0 - 0.35 * e) + wet[0] * (1.0 / 3.0) * 0.75 * e);
+            R[i] = (float) (R[i] * (1.0 - 0.35 * e) + wet[1] * (1.0 / 3.0) * 0.75 * e);
+          }
+        }
+      }
       // MANGLE
       if (P.mg_on) {
         for (int s = 0; s < MG_SLOTS; ++s) {
@@ -1864,7 +1954,8 @@ const char* const kDstNames[FL_DST_COUNT] = { "-",
   "LFO 1 rate", "LFO 2 rate",
   "Stutter mix", "Space mix", "Space feedback",
   "Space 1 knob 1", "Space 1 mix", "Space 2 knob 1", "Space 2 mix", "Space 3 knob 1", "Space 3 mix", "Space 4 knob 1", "Space 4 mix",
-  "Glue", "Mangle 1 knob 1", "Mangle 1 mix", "Mangle 2 knob 1", "Mangle 2 mix", "Mangle 3 knob 1", "Mangle 3 mix" };
+  "Glue", "Mangle 1 knob 1", "Mangle 1 mix", "Mangle 2 knob 1", "Mangle 2 mix", "Mangle 3 knob 1", "Mangle 3 mix",
+  "Core level", "Core position", "Core detune", "Ensemble" };
 const char* const kGsNames[FL_GS_COUNT] = { "Aah (built-in)", "Ooh (built-in)", "Eeh (built-in)", "Choir (built-in)", "Whisper (built-in)",
                                             "Glass (built-in)", "Your sample" };
 const char* const kPlayNames[FL_PLAY_COUNT] = { "Poly", "Mono", "Legato" };
@@ -1901,6 +1992,8 @@ void fl_default_params(fl_params* p) {
   p->ex_type = FL_EX_BURST; p->ex_level = 0.8; p->ex_color = 0.6; p->ex_decay_ms = 25.0; p->ex_sustain = 0.0; p->ex_density = 0.3;
   p->ex_dry = 0.0; p->ex_wave = FL_W_SUPERSAW; p->ex_wave_pos = 0.0; p->ex_unison = 3; p->ex_detune = 0.25;
   p->ex_source = FL_GS_AAH; p->ex_pos = 0.3; p->ex_speed = 0.0; p->ex_formant = 1.0;
+  p->core_level = 0.0; p->core_wave = FL_W_BASIC; p->core_pos = 0.0; p->core_unison = 1; p->core_detune = 0.2; p->core_octave = 0; p->core_feed = 0.0;
+  p->drift = 0.0; p->ensemble = 0.0;
   p->ex_loop = 0; p->ex_loop_dir = FL_LD_FORWARD; p->ex_loop_mode = FL_LM_SYNC; p->ex_loop_len = 0; p->ex_loop_slice = 1; p->ex_loop_key = 1;
   p->eng[0] = { FL_E_STRING, 0, 0.0, 0.0, 0.8, 0.55, 0.55, 0.1, 0.35 };
   p->eng[1] = { FL_E_OFF, 0, 0.0, 0.0, 0.6, 0.6, 0.5, 0.5, 0.5 };
@@ -1937,6 +2030,7 @@ fl_core* fl_create(double sample_rate, int max_block) {
     c->fs = sample_rate;
     c->maxBlock = std::max(64, max_block);
     c->bank = &waveBank();
+    for (auto& b : c->ensBuf) b.assign((size_t) (0.04 * sample_rate) + 4, 0.f);
     loopBank();   // starts making the built-in loops (once per process)
     for (int i = 0; i < FL_GS_USER; ++i) makeBuiltin(c->builtin[i], i, sample_rate);
     for (auto* b : { &c->busL, &c->busR, &c->stL, &c->stR, &c->fxL, &c->fxR }) b->assign(64, 0.f);
@@ -1998,6 +2092,8 @@ void fl_reset(fl_core* c) {
   st_reset(c->st);
   tc_reset(c->tc);
   mg_reset(c->mg);
+  for (auto& b : c->ensBuf) std::fill(b.begin(), b.end(), 0.f);
+  c->ensMix = 0.0;
   c->outTarget = dbGain(clampv(fin(c->P.output_db, 0.0), -24.0, 12.0) + clampv(fin(c->P.volume_db, 0.0), -24.0, 18.0));
   c->outGain = c->outTarget;   // a reset starts at the level of the parameters set now
 }
