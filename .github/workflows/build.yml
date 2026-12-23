@@ -3,6 +3,12 @@ name: Mac build and test
 on:
   push:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "macos-15 (Apple Silicon, default) or macos-15-intel (Intel, when no Apple Silicon runner is free)"
+        default: macos-15
+        type: choice
+        options: [macos-15, macos-15-intel]
 
 concurrency:
   group: mac-${{ github.ref }}
@@ -10,7 +16,9 @@ concurrency:
 
 jobs:
   mac:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    env:
+      ARCH: ${{ inputs.runner == 'macos-15-intel' && 'x86_64' || 'arm64' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -18,11 +26,11 @@ jobs:
       - name: Tools
         run: brew list ninja >/dev/null 2>&1 || brew install ninja
 
-      - name: Configure (Apple clang + libc++, arm64, JUCE 9.0.5 fetched by CMake)
+      - name: Configure (Apple clang + libc++, arm64 or x86_64, JUCE 9.0.5 fetched by CMake)
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           -DFLIMMER_COPY_AFTER_BUILD=OFF -DFLIMMER_BUILD_TESTS=ON
-          -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          -DCMAKE_OSX_ARCHITECTURES=${{ env.ARCH }} -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
 
       - name: Build core tests and render tool
         run: cmake --build build --target fl_tests fl_render --parallel
@@ -65,6 +73,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Flimmer-mac
+          name: Flimmer-mac-${{ env.ARCH }}
           path: out
           retention-days: 7
